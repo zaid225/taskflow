@@ -22,3 +22,15 @@ Calendar groups the existing owned task response by due date. Month controls and
 The Dashboard derives completion percentage, priority counts, overdue tasks, upcoming tasks, and a rolling seven-day completion trend from the existing task response. The trend represents retained tasks with completion timestamps. Reopened and deleted tasks are not part of an historical event log.
 
 Calendar, Board, Dashboard, Tasks, Profile, and the signed-in command palette load in separate client chunks. The review draft for subtasks is in [the migration plan](subtasks-migration-plan.md). Preview with `npm run dev` and the configured local Clerk origin. Review and test on staging before any production deployment.
+
+## V3 branch
+
+Task Details can duplicate an owned task as To Do and copy its authenticated `/tasks/:taskId` link. Shared links use the same owned-task API and preserve the destination through sign-in. Subtasks load only inside Task Details when `VITE_SUBTASKS_ENABLED=true`. The section shows actual progress and keeps the parent task status independent. Leave the flag off until the [subtasks migration](subtasks-migration-plan.md) has been approved and applied in the target environment.
+
+## V4 workflows
+
+The protected, lazy-loaded `/workflows` page adds a visual editor, graph validation, ticket review, and browser-local drafts. Workflows can be opened from the authenticated sidebar or command palette. See the [workflow prototype and persistence proposal](workflows-design.md) for templates, decision review, and safe task creation settings.
+
+## V6 execution workspace
+
+The signed-in sidebar groups Workspace, Planning and Personal destinations. Execution Center, Timeline and My Focus share owned task data and the existing Task Inspector. Workflow Studio adds an execution overlay and a read-only presentation. [Execution Center](execution-center.md) describes the derived signals, local preferences and isolated test setup.

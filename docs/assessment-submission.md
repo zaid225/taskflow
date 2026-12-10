@@ -42,3 +42,7 @@ The custom authentication UI supports email-code verification. Some configured C
 - **70–90s** Name the three exclusions and explain the additional Clerk factor you would support with another day.
 
 Use the verified preview URL for the on-camera recording.
+
+### Rehearse in TaskFlow
+
+Open Workflows, load a starter template, and choose **Present workflow** → **Rehearse an on-camera demo**. Start the 90-second cue track and optionally enable the camera preview. The preview requests video only and stays in the browser. Use a screen recorder to capture the walkthrough.

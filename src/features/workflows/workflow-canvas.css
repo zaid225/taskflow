@@ -1,0 +1,31 @@
+.workflow-canvas .react-flow {
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--accent);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--accent-foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-minimap-background-color: var(--popover);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--muted) 65%, transparent);
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-edge-label-color: var(--foreground);
+  --xy-edge-label-background-color: var(--background);
+  --xy-handle-background-color: var(--primary);
+  --xy-handle-border-color: var(--card);
+  --xy-attribution-background-color: var(--card);
+}
+
+.workflow-canvas .react-flow__handle {
+  width: 12px;
+  height: 12px;
+}
+
+.workflow-canvas {
+  height: 28rem;
+}
+
+@media (min-width: 40rem) {
+  .workflow-canvas {
+    height: 36rem;
+  }
+}

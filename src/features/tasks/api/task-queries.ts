@@ -1,3 +1,4 @@
+import type { CreateSubtask, Subtask, UpdateSubtask } from '../../../../shared/schemas/subtasks'
 import { useAuth } from '@clerk/react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -8,7 +9,9 @@ import { createTaskApi, taskErrorMessage } from './task-api'
 export const boardQuery: TaskQuery = { sort: 'position', direction: 'asc' }
 const root = ['tasks'] as const
 export const taskKeys = {
+  all: root,
   list: (query: TaskQuery) => [...root, 'list', query] as const,
+  subtasks: (id: string) => [...root, 'subtasks', id] as const,
   item: (id: string) => [...root, 'item', id] as const,
   stats: [...root, 'stats'] as const,
   mutation: [...root, 'mutation'] as const,
@@ -35,7 +38,7 @@ export function useTaskDetails(id: string) {
 }
 
 type TaskCommand =
-  | { type: 'create'; task: CreateTask }
+  | { type: 'create' | 'duplicate'; task: CreateTask }
   | { type: 'update'; id: string; task: UpdateTask }
   | { type: 'delete'; id: string }
   | { type: 'reorder'; move: ReorderTask }
@@ -48,6 +51,7 @@ export function useTaskMutation() {
     mutationKey: taskKeys.mutation,
     mutationFn: async (command: TaskCommand) => {
       switch (command.type) {
+        case 'duplicate': return { task: await api.create(command.task), message: 'Task duplicated' }
         case 'create': return { task: await api.create(command.task), message: 'Task created' }
         case 'update': return { task: await api.update(command.id, command.task), message: 'Task updated' }
         case 'delete': await api.remove(command.id); return { message: 'Task deleted' }
@@ -121,5 +125,40 @@ export function useBulkTaskMutation() {
       }
     },
     onError: (error) => toast.error(taskErrorMessage(error)),
+  })
+}
+
+
+type SubtaskCommand =
+  | { type: 'create'; input: CreateSubtask }
+  | { type: 'update'; id: string; input: UpdateSubtask }
+  | { type: 'delete'; id: string }
+
+export function useSubtasks(taskId: string) {
+  const api = useTaskApi()
+  return useQuery({ queryKey: taskKeys.subtasks(taskId), queryFn: ({ signal }) => api.listSubtasks(taskId, signal) })
+}
+
+export function useSubtaskMutation(taskId: string) {
+  const api = useTaskApi()
+  const client = useQueryClient()
+  const key = taskKeys.subtasks(taskId)
+  return useMutation({
+    mutationFn: async (command: SubtaskCommand) => {
+      if (command.type === 'create') return api.createSubtask(taskId, command.input)
+      if (command.type === 'update') return api.updateSubtask(taskId, command.id, command.input)
+      await api.deleteSubtask(taskId, command.id)
+    },
+    onSuccess: async (saved, command) => {
+      await client.cancelQueries({ queryKey: key, exact: true })
+      client.setQueryData<Subtask[]>(key, previous => {
+        if (!previous) return previous
+        if (command.type === 'create' && saved) return [...previous, saved]
+        if (command.type === 'update' && saved) return previous.map(row => row.id === saved.id ? saved : row)
+        if (command.type === 'delete') return previous.filter(row => row.id !== command.id)
+        return previous
+      })
+      await client.invalidateQueries({ queryKey: key, exact: true })
+    },
   })
 }

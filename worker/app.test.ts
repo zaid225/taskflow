@@ -419,3 +419,124 @@ it('applies the ordinary field limits without rejecting legacy profiles or empty
   })
   expect(query).not.toHaveBeenCalled()
 })
+
+describe('Subtask API', () => {
+  const parent = '/api/v1/tasks/' + firstId + '/subtasks'
+  const child = parent + '/' + secondId
+  const parentQuery = (userId = owner, exists = true) => ({
+    sql: /select "id" from "tasks" where .*"id" = \$1.*"user_id" = \$2.*for key share/,
+    params: [firstId, userId], rows: exists ? [[firstId]] : [],
+  })
+  const subtask = { id: secondId, title: 'Check release', completedAt: null, createdAt: new Date(timestamp).toISOString() }
+  const scoped = /where .*"task_id" = \$\d+.*"user_id" = \$\d+.*"id" = \$\d+/
+
+  it('requires a Clerk session and verified identity on all methods', async () => {
+    const signedOut = createApp()
+    const missing = setup([], null)
+    const requests = [
+      [parent, { method: 'GET' }],
+      [parent, json('POST', { title: 'Valid title' })],
+      [child, json('PATCH', { completed: true })],
+      [child, { method: 'DELETE' }],
+    ] as const
+    for (const [path, input] of requests) {
+      expect((await signedOut.request(path, input)).status).toBe(401)
+      expect((await missing.app.request(path, input)).status).toBe(401)
+    }
+    expect(missing.query).not.toHaveBeenCalled()
+  })
+
+  it('rejects ownership fields and invalid payloads before executing SQL', async () => {
+    const { app, query } = setup()
+    for (const input of [
+      json('POST', { title: 'Valid title', userId: otherOwner }),
+      json('POST', { title: ' x ' }),
+      json('POST', { title: '😀😀' }),
+      json('PATCH', { title: 'Valid title', user_id: otherOwner }),
+      json('PATCH', {}),
+    ]) {
+      expect((await app.request(input.method === 'POST' ? parent : child, input)).status).toBe(400)
+    }
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('rolls back for missing or foreign parents before touching the child table', async () => {
+    const { app, complete } = setup([
+      begin, identity(), parentQuery(owner, false), rollback,
+      begin, identity(otherOwner), parentQuery(otherOwner, false), rollback,
+    ])
+    const missing = await app.request(parent)
+    const foreign = await app.request(parent, json('POST', { title: 'Attempted child' }, { 'X-Test-Owner': otherOwner }))
+    expect([missing.status, foreign.status]).toEqual([404, 404])
+    expect(await missing.json()).toEqual(await foreign.json())
+    complete()
+  })
+
+  it('scopes child updates and deletion to the verified owner and requested parent', async () => {
+    const { app, complete } = setup([
+      begin, identity(otherOwner), parentQuery(otherOwner),
+      { sql: scoped, params: ['Changed', firstId, otherOwner, secondId] }, rollback,
+      begin, identity(otherOwner), parentQuery(otherOwner),
+      { sql: scoped, params: [firstId, otherOwner, secondId] }, rollback,
+    ])
+    const headers = { 'X-Test-Owner': otherOwner }
+    const update = await app.request(child, json('PATCH', { title: 'Changed' }, headers))
+    const deletion = await app.request(child, { method: 'DELETE', headers })
+    expect([update.status, deletion.status]).toEqual([404, 404])
+    expect((await readResponse<ApiError>(update)).error.code).toBe('SUBTASK_NOT_FOUND')
+    complete()
+  })
+
+  it('lists, creates, edits, completes, reopens and deletes children in Clerk transactions', async () => {
+    const { app, complete } = setup([
+      begin, identity(), parentQuery(),
+      { sql: /from "subtasks".*"task_id" = \$1.*"user_id" = \$2/, params: [firstId, owner] }, commit,
+      begin, identity(), parentQuery(),
+      { sql: /insert into "subtasks"/, params: [firstId, owner, 'Check release'], rows: [[secondId, 'Check release', null, timestamp]] }, commit,
+      begin, identity(), parentQuery(),
+      { sql: scoped, params: ['Review release', firstId, owner, secondId], rows: [[secondId, 'Review release', null, timestamp]] }, commit,
+      begin, identity(), parentQuery(),
+      { sql: /coalesce\("subtasks"\."completed_at", now\(\)\)/, params: [firstId, owner, secondId], rows: [[secondId, 'Review release', timestamp, timestamp]] }, commit,
+      begin, identity(), parentQuery(),
+      { sql: scoped, params: [null, firstId, owner, secondId], rows: [[secondId, 'Review release', null, timestamp]] }, commit,
+      begin, identity(), parentQuery(),
+      { sql: scoped, params: [firstId, owner, secondId], rows: [[secondId]] }, commit,
+    ])
+    expect(await (await app.request(parent)).json()).toEqual({ data: [] })
+    const created = await app.request(parent, json('POST', { title: ' Check release ' }))
+    expect(created.status).toBe(201)
+    expect(await created.json()).toEqual({ data: subtask })
+    expect(await (await app.request(child, json('PATCH', { title: 'Review release' }))).json()).toEqual({ data: { ...subtask, title: 'Review release' } })
+    expect(await (await app.request(child, json('PATCH', { completed: true }))).json()).toEqual({ data: { ...subtask, title: 'Review release', completedAt: subtask.createdAt } })
+    expect(await (await app.request(child, json('PATCH', { completed: false }))).json()).toEqual({ data: { ...subtask, title: 'Review release' } })
+    expect((await app.request(child, { method: 'DELETE' })).status).toBe(204)
+    complete()
+  })
+
+  it('rolls back a failed subtask write and sanitizes the driver error', async () => {
+    const { app, complete } = setup([
+      begin, identity(), parentQuery(),
+      { sql: /insert into "subtasks"/, params: [firstId, owner, 'Check release'], fail: true }, rollback,
+    ])
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const response = await app.request(parent, json('POST', { title: 'Check release' }))
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'The request could not be completed.' } })
+      complete()
+    } finally {
+      logger.mockRestore()
+    }
+  })
+
+  it('returns a sanitized unavailable response and rolls back before the migration', async () => {
+    const { app, complete } = setup([
+      begin, identity(), parentQuery(),
+      { sql: /from "subtasks"/, params: [firstId, owner], errorCode: '42P01' }, rollback,
+    ])
+    const result = await app.request(parent)
+    expect(result.status).toBe(503)
+    expect(await result.json()).toEqual({ error: { code: 'SUBTASKS_UNAVAILABLE', message: 'Subtasks are not available yet.' } })
+    complete()
+  })
+})

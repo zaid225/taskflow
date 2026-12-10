@@ -1,4 +1,7 @@
 import {
+  createSubtaskSchema, updateSubtaskSchema, type CreateSubtask, type Subtask, type UpdateSubtask,
+} from '../../../../shared/schemas/subtasks'
+import {
   createTaskSchema, reorderTaskSchema, updateTaskSchema,
   type ApiError, type ApiSuccess, type CreateTask, type ReorderTask, type Task, type TaskQuery, type TaskStats, type UpdateTask,
 } from '../../../../shared/schemas/tasks'
@@ -15,6 +18,8 @@ export class TaskApiError extends Error {
 function messageFor(status: number, body: Partial<ApiError> | null) {
   if (status === 401) return 'Your session has expired. Sign in again and retry.'
   if (status === 403) return 'You do not have access to this task.'
+  if (body?.error?.code === 'SUBTASK_NOT_FOUND') return 'This subtask is no longer available.'
+  if (body?.error?.code === 'SUBTASKS_UNAVAILABLE') return 'Subtasks are not available yet.'
   if (status === 404) return 'This task is no longer available.'
   if (status === 400 && body?.error?.code === 'INVALID_POSITION') return 'The board has changed. Refresh and try the move again.'
   if (status === 400 || status === 415) return 'TaskFlow could not save those fields. Check your entries.'
@@ -42,7 +47,16 @@ export function createTaskApi(getToken: () => Promise<string | null>) {
   }
 
   const item = (id: string) => '/' + encodeURIComponent(id)
+  const subtaskPath = (taskId: string) => item(taskId) + '/subtasks'
   return {
+    listSubtasks: (taskId: string, signal?: AbortSignal) => request<Subtask[]>(subtaskPath(taskId), { signal }),
+    createSubtask: (taskId: string, input: CreateSubtask) => request<Subtask>(subtaskPath(taskId), {
+      method: 'POST', body: JSON.stringify(createSubtaskSchema.parse(input)),
+    }),
+    updateSubtask: (taskId: string, id: string, input: UpdateSubtask) => request<Subtask>(subtaskPath(taskId) + item(id), {
+      method: 'PATCH', body: JSON.stringify(updateSubtaskSchema.parse(input)),
+    }),
+    deleteSubtask: (taskId: string, id: string) => request<void>(subtaskPath(taskId) + item(id), { method: 'DELETE' }),
     list(query: TaskQuery, signal?: AbortSignal) {
       const search = new URLSearchParams()
       for (const [key, value] of Object.entries(query)) {

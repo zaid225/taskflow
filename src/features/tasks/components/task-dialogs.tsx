@@ -2,12 +2,15 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { useForm } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { createTaskSchema, taskPriorities, taskStatuses, type CreateTask, type Task, type TaskStatus } from '../../../../shared/schemas/tasks'
 import { taskErrorMessage } from '../api/task-api'
 import { useTaskDetails, useTaskMutation, useTaskMutationPending } from '../api/task-queries'
+import { duplicateTaskInput, taskDetailsPath } from '../data/task-actions'
+import { SubtaskSection } from './subtask-section'
 import { statusLabels } from '../data/task-order'
 import { PriorityBadge, StatusBadge, TaskDueDate } from './task-badges'
 import { TaskError, TaskLoading } from './task-feedback'
@@ -15,12 +18,13 @@ import { TaskField, TaskSelect, TaskTextarea } from './task-fields'
 
 import type { TaskDialogState } from './task-dialog-state'
 
-function TaskModal({ title, description, children, onClose, busy }: {
+function TaskModal({ title, description, children, onClose, busy, inspector }: {
   title: string
   description: string
   children: ReactNode
   onClose: () => void
   busy: boolean
+  inspector: boolean
 }) {
   // The opener is outside this controlled dialog. Restore its focus on close.
   const [opener] = useState(() => document.activeElement)
@@ -29,7 +33,9 @@ function TaskModal({ title, description, children, onClose, busy }: {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/45" />
         <Dialog.Content
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] overflow-y-auto rounded-t-2xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-1/2 sm:rounded-xl sm:p-6"
+          className={inspector
+            ? 'fixed inset-y-0 right-0 z-50 h-dvh w-full max-w-xl overflow-y-auto border-l bg-popover p-5 text-popover-foreground shadow-xl outline-none sm:p-7'
+            : 'fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] overflow-y-auto rounded-t-2xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-1/2 sm:rounded-xl sm:p-6'}
           onCloseAutoFocus={(event) => {
             if (opener instanceof HTMLElement && opener.isConnected) {
               event.preventDefault()
@@ -109,16 +115,28 @@ function TaskEditor({ task, status, busy, onSave, onClose }: {
   )
 }
 
-function TaskDetails({ id, busy, onChange, onToggle }: {
+function TaskDetails({ id, busy, onChange, onToggle, onDuplicate }: {
   id: string
   busy: boolean
   onChange: (state: TaskDialogState) => void
   onToggle: (task: Task) => void
+  onDuplicate: (task: Task) => void
 }) {
   const details = useTaskDetails(id)
   if (details.isPending) return <TaskLoading label="Loading task details" />
   if (details.isError) return <TaskError error={details.error} retry={() => void details.refetch()} />
   const task = details.data
+
+  async function copyLink() {
+    const url = new URL(taskDetailsPath(task.id), window.location.origin)
+    try {
+      await navigator.clipboard.writeText(url.href)
+      toast.success('Task link copied')
+    } catch {
+      toast.error('Could not copy the task link.')
+    }
+  }
+
   return (
     <div className="space-y-4">
       <h3 className="text-lg font-semibold wrap-break-word">{task.title}</h3>
@@ -126,11 +144,21 @@ function TaskDetails({ id, busy, onChange, onToggle }: {
         <StatusBadge status={task.status} /><PriorityBadge priority={task.priority} /><TaskDueDate date={task.dueDate} />
       </div>
       <p className="whitespace-pre-wrap wrap-break-word text-sm">{task.description || 'No description'}</p>
+      <dl className="grid gap-2 rounded-lg border bg-muted/30 p-3 text-sm sm:grid-cols-2">
+        {([['Created', task.createdAt], ['Updated', task.updatedAt]] as const).map(([label, value]) =>
+          <div key={label}><dt className="text-muted-foreground">{label}</dt>
+            <dd><time dateTime={value}>{new Date(value).toLocaleString()}</time></dd></div>)}
+      </dl>
       <div className="flex flex-wrap gap-2">
         <Button type="button" disabled={busy} onClick={() => onToggle(task)}>{task.status === 'done' ? 'Reopen' : 'Mark complete'}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => onChange({ type: 'edit', task })}>Edit task</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => onDuplicate(task)}>Duplicate task</Button>
+        <Button type="button" variant="outline" onClick={() => void copyLink()}>Copy task link</Button>
         <Button type="button" variant="destructive" disabled={busy} onClick={() => onChange({ type: 'delete', task })}>Delete task</Button>
       </div>
+      {import.meta.env.VITE_SUBTASKS_ENABLED === 'true'
+        ? <SubtaskSection key={task.id} taskId={task.id} />
+        : <p className="border-t pt-3 text-sm text-muted-foreground">Subtasks are not enabled in this environment.</p>}
     </div>
   )
 }
@@ -164,13 +192,13 @@ export function TaskDialogs({ dialog, onChange }: {
 
   const title = { create: 'Create task', edit: 'Edit task', delete: 'Delete task?', details: 'Task details' }[dialog.type]
   return (
-    <TaskModal title={title} busy={mutation.isPending} onClose={close}
+    <TaskModal inspector={dialog.type === 'details'} title={title} busy={mutation.isPending} onClose={close}
       description={dialog.type === 'delete' ? 'Deleting a task is permanent.' : 'Manage this task in your workspace.'}>
       {dialog.type === 'details' && (
         <TaskDetails id={dialog.id} busy={anyPending} onChange={(state) => {
           mutation.reset()
           onChange(state)
-        }} onToggle={(task) => void run({
+        }} onDuplicate={task => void run({ type: 'duplicate', task: duplicateTaskInput(task) }, false)} onToggle={(task) => void run({
           type: 'update', id: task.id, task: { status: task.status === 'done' ? 'todo' : 'done' },
         }, false)} />
       )}

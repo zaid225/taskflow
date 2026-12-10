@@ -10,7 +10,8 @@ import { useTaskDialogs } from '@/features/tasks/components/task-dialog-state'
 
 const destinations = [
   ['Go to Dashboard', '/dashboard'], ['Go to My Tasks', '/tasks'], ['Go to Kanban', '/board'],
-  ['Go to Calendar', '/calendar'], ['Go to Profile', '/profile'],
+  ['Go to Calendar', '/calendar'], ['Go to Timeline', '/timeline'], ['Go to My Focus', '/focus'],
+  ['Go to Execution Center', '/execution'], ['Go to AI Planning Studio', '/workflows?studio=ai'], ['Go to Profile', '/profile'], ['Go to Workflows', '/workflows'],
 ] as const
 
 export function TaskCommandPalette({ onToggleTheme }: { onToggleTheme: () => void }) {

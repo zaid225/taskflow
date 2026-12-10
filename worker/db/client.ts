@@ -9,6 +9,9 @@ export interface WorkerBindings {
   HYPERDRIVE?: Hyperdrive
   DATABASE_URL?: string
   APP_ENV?: string
+  AI_PLANNING_ENABLED?: string
+  OPENAI_API_KEY?: string
+  OPENAI_PLANNING_MODEL?: string
 }
 
 export type TaskDatabase = NodePgDatabase<Record<string, never>>

@@ -1,12 +1,15 @@
+import { taskIdSchema } from '../../../shared/schemas/tasks'
 import { useNavigate, useSearchParams } from 'react-router'
 
-const destinations = new Set(['/dashboard', '/tasks', '/board', '/profile', '/calendar'])
+const destinations = new Set(['/dashboard', '/tasks', '/board', '/profile', '/calendar', '/workflows', '/execution', '/timeline', '/focus'])
 
 export function safeDestination(value: string | null) {
   if (!value?.startsWith('/') || value.startsWith('//')) return '/dashboard'
   try {
     const url = new URL(value, window.location.origin)
-    if (url.origin === window.location.origin && destinations.has(url.pathname)) {
+    const linkedTaskId = /^\/tasks\/([^/]+)$/.exec(url.pathname)?.[1]
+    const allowed = destinations.has(url.pathname) || taskIdSchema.safeParse(linkedTaskId).success
+    if (url.origin === window.location.origin && allowed) {
       return url.pathname + url.search + url.hash
     }
   } catch {

@@ -1,13 +1,16 @@
 import { ListChecks } from 'lucide-react'
-import { matchPath, NavLink, useLocation } from 'react-router'
-import { navigation } from '@/app/navigation'
+import { Link, useLocation } from 'react-router'
+import { activeNavigationPath, developmentNavigation, navigationGroups } from '@/app/navigation'
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarHeader,
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
 } from '@/components/ui/sidebar'
 
-export function AppSidebar({ onMobileClose }: { onMobileClose: () => void }) {
-  const { pathname } = useLocation()
+export function AppSidebar({ authenticated, onMobileClose }: { authenticated: boolean; onMobileClose: () => void }) {
+  const { pathname, search } = useLocation()
+  const active = activeNavigationPath(pathname, search)
+  const workspace = authenticated ? navigationGroups : [{ ...navigationGroups[0], items: navigationGroups[0].items.filter(item => item.to !== '/timeline') }]
+  const groups = [...workspace, ...(developmentNavigation.length ? [{ label: 'Development', items: developmentNavigation }] : [])]
   const { isMobile, setOpenMobile } = useSidebar()
 
   return (
@@ -21,20 +24,21 @@ export function AppSidebar({ onMobileClose }: { onMobileClose: () => void }) {
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <nav aria-label="Workspace">
+        {groups.map(({ label, items }) => <SidebarGroup key={label}>
+          <SidebarGroupLabel>{label}</SidebarGroupLabel>
+          <nav aria-label={label}>
             <SidebarMenu>
-              {navigation.map(({ to, title, icon: Icon }) => (
+              {items.map(({ to, title, icon: Icon }) => (
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton
                     asChild
-                    isActive={Boolean(matchPath(to, pathname))}
+                    isActive={active === to || (to === '/tasks' && pathname.startsWith('/tasks/'))}
                     tooltip={title}
                     className="data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground focus-visible:ring-sidebar-ring"
                   >
-                    <NavLink
+                    <Link
                       to={to}
-                      end
+                      aria-current={active === to ? "page" : undefined}
                       aria-label={title}
                       onClick={(event) => {
                         if (isMobile && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
@@ -44,13 +48,13 @@ export function AppSidebar({ onMobileClose }: { onMobileClose: () => void }) {
                     >
                       <Icon aria-hidden="true" />
                       <span>{title}</span>
-                    </NavLink>
+                    </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
           </nav>
-        </SidebarGroup>
+        </SidebarGroup>)}
       </SidebarContent>
     </Sidebar>
   )

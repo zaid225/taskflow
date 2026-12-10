@@ -3,22 +3,46 @@ import { withClerkTransaction } from './db/authenticated-transaction'
 import { openDatabase } from './db/client'
 import { RequestError } from './lib/api-error'
 import { requireClerkSession, type ApiEnv } from './middleware/clerk-session'
+import { createSubtaskRepository } from './repositories/subtask-repository'
+import { createSubtaskService } from './services/subtask-service'
 import { createTaskRepository } from './repositories/task-repository'
+import { createPlanningRoutes } from './routes/planning'
+import { openAIPlanningProvider } from './services/planning-provider'
 import { createProfileRoutes } from './routes/profile'
-import { createTaskRoutes, type WithTasks } from './routes/tasks'
+import { createTaskRoutes, type WithTasks, type WithSubtasks } from './routes/tasks'
 import { createTaskService } from './services/task-service'
 
 export function createApp({
   authenticate = requireClerkSession,
   connect = openDatabase,
+  planningProvider = openAIPlanningProvider,
+  planningTimeoutMs,
 }: {
   authenticate?: MiddlewareHandler<ApiEnv>
   connect?: typeof openDatabase
+  planningProvider?: typeof openAIPlanningProvider
+  planningTimeoutMs?: number
 } = {}) {
   const withTasks: WithTasks = async (env, userId, action) => {
     const { db, close } = connect(env)
     try {
       return await withClerkTransaction(db, userId, (tx) => action(createTaskService(createTaskRepository(tx, userId))))
+    } finally {
+      await close()
+    }
+  }
+
+  const withSubtasks: WithSubtasks = async (env, userId, taskId, action) => {
+    const { db, close } = connect(env)
+    try {
+      return await withClerkTransaction(db, userId, async tx =>
+        action(await createSubtaskService(createSubtaskRepository(tx, userId, taskId))))
+    } catch (error) {
+      const cause = error instanceof Error && error.cause ? error.cause : error
+      if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === '42P01') {
+        throw new RequestError(503, 'SUBTASKS_UNAVAILABLE', 'Subtasks are not available yet.')
+      }
+      throw error
     } finally {
       await close()
     }
@@ -43,8 +67,10 @@ export function createApp({
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } }, 404))
 
   app.get('/api/v1/health', (c) => c.json({ data: { status: 'ok' } }))
+  app.use('/api/v1/workflows/ai/*', authenticate)
+  app.route('/api/v1/workflows/ai', createPlanningRoutes(planningProvider, planningTimeoutMs))
   app.use('/api/v1/tasks/*', authenticate)
   app.use('/api/v1/profile', authenticate)
   app.route('/api/v1/profile', createProfileRoutes(connect))
-  return app.route('/api/v1/tasks', createTaskRoutes(withTasks))
+  return app.route('/api/v1/tasks', createTaskRoutes(withTasks, withSubtasks))
 }

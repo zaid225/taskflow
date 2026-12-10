@@ -15,6 +15,13 @@
       "when": 1795327933588,
       "tag": "0001_user_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795351962943,
+      "tag": "0002_subtasks",
+      "breakpoints": true
     }
   ]
 }

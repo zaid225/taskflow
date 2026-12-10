@@ -3,7 +3,7 @@ import type { ApiError } from '../../shared/schemas/tasks'
 
 export class RequestError extends Error {
   constructor(
-    public readonly status: 400 | 401 | 404 | 409 | 413 | 415 | 503,
+    public readonly status: 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 422 | 429 | 502 | 503 | 504,
     public readonly code: string,
     message: string,
     public readonly issues?: NonNullable<ApiError['error']['issues']>,

@@ -13,8 +13,13 @@ import { TaskWorkspace } from '@/features/tasks/task-workspace'
 import { DesignSystemPage } from '@/pages/design-system-page'
 import { NotFoundPage } from '@/pages/not-found-page'
 
+const ExecutionPage = lazy(async () => ({ default: (await import('@/features/execution/execution-page')).ExecutionPage }))
+const TimelinePage = lazy(async () => ({ default: (await import('@/features/execution/timeline-page')).TimelinePage }))
+const FocusPage = lazy(async () => ({ default: (await import('@/features/execution/focus-page')).FocusPage }))
+const WorkflowsPage = lazy(async () => ({ default: (await import('@/features/workflows/workflows-page')).WorkflowsPage }))
 const ProfilePage = lazy(async () => ({ default: (await import('@/features/profile/profile-page')).ProfilePage }))
 const DashboardPage = lazy(async () => ({ default: (await import('@/features/dashboard/pages/dashboard-page')).DashboardPage }))
+const TaskLinkPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/task-link-page')).TaskLinkPage }))
 const TasksPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/tasks-page')).TasksPage }))
 const CalendarPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/calendar-page')).CalendarPage }))
 const BoardPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/board-page')).BoardPage }))
@@ -37,9 +42,14 @@ export function AppRoutes({ configured }: { configured: boolean }) {
         <Route path="auth/session-task" element={<SessionTaskPage />} />
         <Route element={<RequireSession />}>
           <Route element={<TaskWorkspace><AppShell authenticated /></TaskWorkspace>}>
+            <Route path="execution" element={<Suspense fallback={<TaskLoading label="Loading execution" />}><ExecutionPage /></Suspense>} />
+            <Route path="timeline" element={<Suspense fallback={<TaskLoading label="Loading timeline" />}><TimelinePage /></Suspense>} />
+            <Route path="focus" element={<Suspense fallback={<TaskLoading label="Loading focus" />}><FocusPage /></Suspense>} />
+            <Route path="workflows" element={<Suspense fallback={<TaskLoading label="Loading workflows" />}><WorkflowsPage /></Suspense>} />
             <Route path="dashboard" element={<Suspense fallback={<TaskLoading label="Loading dashboard" />}><DashboardPage /></Suspense>} />
             <Route path="profile" element={<Suspense fallback={<TaskLoading label="Loading profile" />}><ProfilePage /></Suspense>} />
             <Route path="tasks" element={<Suspense fallback={<TaskLoading label="Loading tasks" />}><TasksPage /></Suspense>} />
+            <Route path="tasks/:taskId" element={<Suspense fallback={<TaskLoading label="Loading task link" />}><TaskLinkPage /></Suspense>} />
             <Route path="calendar" element={<Suspense fallback={<TaskLoading label="Loading calendar" />}><CalendarPage /></Suspense>} />
             <Route path="board" element={<Suspense fallback={<TaskLoading label="Loading board" />}><BoardPage /></Suspense>} />
           </Route>

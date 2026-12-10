@@ -65,6 +65,12 @@ BEGIN
     GRANT SELECT, INSERT ON TABLE public.user_profiles TO taskflow_runtime;
     GRANT UPDATE (display_name) ON TABLE public.user_profiles TO taskflow_runtime;
   END IF;
+  IF to_regclass('public.subtasks') IS NOT NULL THEN
+    ALTER POLICY subtasks_clerk_owner ON public.subtasks TO taskflow_runtime;
+    GRANT SELECT, DELETE ON TABLE public.subtasks TO taskflow_runtime;
+    GRANT INSERT (task_id, user_id, title), UPDATE (title, completed_at)
+      ON TABLE public.subtasks TO taskflow_runtime;
+  END IF;
 END
 $$;
 
