@@ -1,3 +1,5 @@
+import { organizationRoutes } from './routes/organizations'
+import { createDiscussionRoutes } from './routes/discussion'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { withClerkTransaction } from './db/authenticated-transaction'
 import { openDatabase } from './db/client'
@@ -71,6 +73,9 @@ export function createApp({
   app.route('/api/v1/workflows/ai', createPlanningRoutes(planningProvider, planningTimeoutMs))
   app.use('/api/v1/tasks/*', authenticate)
   app.use('/api/v1/profile', authenticate)
+  app.use('/api/v1/organizations/*', authenticate)
+  app.route('/api/v1/organizations', organizationRoutes(connect))
   app.route('/api/v1/profile', createProfileRoutes(connect))
+  app.route('/api/v1/tasks', createDiscussionRoutes(connect))
   return app.route('/api/v1/tasks', createTaskRoutes(withTasks, withSubtasks))
 }

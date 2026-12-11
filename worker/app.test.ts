@@ -16,7 +16,7 @@ const timestamp = '2026-11-22T00:00:00Z'
 type QueryStep = {
   sql: RegExp
   params?: unknown[]
-  rows?: unknown[][]
+  rows?: (unknown[] | Record<string, unknown>)[]
   fail?: boolean
   errorCode?: string
 }
@@ -492,7 +492,8 @@ describe('Subtask API', () => {
       begin, identity(), parentQuery(),
       { sql: /from "subtasks".*"task_id" = \$1.*"user_id" = \$2/, params: [firstId, owner] }, commit,
       begin, identity(), parentQuery(),
-      { sql: /insert into "subtasks"/, params: [firstId, owner, 'Check release'], rows: [[secondId, 'Check release', null, timestamp]] }, commit,
+      { sql: /insert into "subtasks" \(task_id,user_id,title\)/, params: [firstId, owner, 'Check release'], rows: [{ id: secondId }] },
+      { sql: scoped, params: [firstId, owner, secondId], rows: [[secondId, 'Check release', null, timestamp]] }, commit,
       begin, identity(), parentQuery(),
       { sql: scoped, params: ['Review release', firstId, owner, secondId], rows: [[secondId, 'Review release', null, timestamp]] }, commit,
       begin, identity(), parentQuery(),

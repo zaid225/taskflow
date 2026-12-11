@@ -7,8 +7,9 @@ export function safeDestination(value: string | null) {
   if (!value?.startsWith('/') || value.startsWith('//')) return '/dashboard'
   try {
     const url = new URL(value, window.location.origin)
-    const linkedTaskId = /^\/tasks\/([^/]+)$/.exec(url.pathname)?.[1]
-    const allowed = destinations.has(url.pathname) || taskIdSchema.safeParse(linkedTaskId).success
+    const linkedTaskId = /^\/(?:tasks|discussion)\/([^/]+)$/.exec(url.pathname)?.[1]
+    const orgPath = import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' && (url.pathname === '/organizations' || taskIdSchema.safeParse(/^\/organizations\/([^/]+)$/.exec(url.pathname)?.[1]).success)
+    const allowed = orgPath || destinations.has(url.pathname) || taskIdSchema.safeParse(linkedTaskId).success
     if (url.origin === window.location.origin && allowed) {
       return url.pathname + url.search + url.hash
     }

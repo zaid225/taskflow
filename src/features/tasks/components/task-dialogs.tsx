@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useForm } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,8 @@ import { TaskError, TaskLoading } from './task-feedback'
 import { TaskField, TaskSelect, TaskTextarea } from './task-fields'
 
 import type { TaskDialogState } from './task-dialog-state'
+
+const DiscussionPanel = lazy(() => import('@/features/discussion/discussion-panel'))
 
 function TaskModal({ title, description, children, onClose, busy, inspector }: {
   title: string
@@ -122,6 +124,7 @@ function TaskDetails({ id, busy, onChange, onToggle, onDuplicate }: {
   onToggle: (task: Task) => void
   onDuplicate: (task: Task) => void
 }) {
+  const [discussionOpen, setDiscussionOpen] = useState(false)
   const details = useTaskDetails(id)
   if (details.isPending) return <TaskLoading label="Loading task details" />
   if (details.isError) return <TaskError error={details.error} retry={() => void details.refetch()} />
@@ -156,6 +159,10 @@ function TaskDetails({ id, busy, onChange, onToggle, onDuplicate }: {
         <Button type="button" variant="outline" onClick={() => void copyLink()}>Copy task link</Button>
         <Button type="button" variant="destructive" disabled={busy} onClick={() => onChange({ type: 'delete', task })}>Delete task</Button>
       </div>
+      {import.meta.env.VITE_COLLABORATION_ENABLED === 'true' && <section className="space-y-3 border-t pt-4">
+        <Button variant="outline" aria-expanded={discussionOpen} onClick={() => setDiscussionOpen(!discussionOpen)}>Ticket discussion &amp; project</Button>
+        {discussionOpen && <Suspense fallback={<TaskLoading label="Loading discussion" />}><DiscussionPanel key={task.id} id={task.id} /></Suspense>}
+      </section>}
       {import.meta.env.VITE_SUBTASKS_ENABLED === 'true'
         ? <SubtaskSection key={task.id} taskId={task.id} />
         : <p className="border-t pt-3 text-sm text-muted-foreground">Subtasks are not enabled in this environment.</p>}

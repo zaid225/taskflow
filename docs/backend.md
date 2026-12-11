@@ -78,3 +78,7 @@ Statuses are `todo`, `in_progress`, and `done`. Priorities are `low`, `medium`, 
 The V3 branch adds authenticated `GET` and `POST /tasks/:taskId/subtasks` and `PATCH` and `DELETE /tasks/:taskId/subtasks/:subtaskId` under `/api/v1`. All commands use the existing Clerk transaction. An owner-scoped parent row lock prevents a concurrent parent deletion during a child operation. A missing or foreign resource returns 404. The backend returns a sanitized 503 if an owned parent is present but the subtasks table has not been installed.
 
 The [subtasks migration review](subtasks-migration-plan.md) covers the generated SQL and required staging checks. Set `VITE_SUBTASKS_ENABLED=true` at build time only for an environment where the approved migration and runtime grants have been applied. Task links and duplication use existing task endpoints and have no migration dependency.
+
+The optional collaboration API exposes `GET` and `POST /api/v1/tasks/:id/discussion`. Its [migration, permissions and staging procedure](ticket-discussions.md) cover shared read access, owner-only conversion, and private notifications.
+
+Organization routes under `/api/v1/organizations` use the same verified Clerk actor and transaction-local identity as the personal API. TaskFlow stores its own memberships. Migration 0004 adds the foundation and restricted invitation redemption; consult the [local setup](organization-tenancy.md#local-implementation-status) before enabling it in an isolated environment.

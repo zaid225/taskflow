@@ -15,8 +15,12 @@ export function createSubtaskRepository(tx: TaskTransaction, userId: string, tas
     },
     list: () => tx.select(fields).from(subtasks).where(scope).orderBy(asc(subtasks.createdAt), asc(subtasks.id)),
     async create(input: CreateSubtask) {
-      const [row] = await tx.insert(subtasks).values({ taskId, userId, title: input.title }).returning(fields)
-      return row
+      // Migration 0002 grants INSERT on these three columns only. The generic
+      // Drizzle insert also names the timestamp and ID columns with DEFAULT.
+      const result = await tx.execute<{ id: string }>(sql`insert into ${subtasks} (task_id,user_id,title)
+        values (${taskId},${userId},${input.title}) returning id`)
+      const [created] = await tx.select(fields).from(subtasks).where(and(scope, eq(subtasks.id, result.rows[0].id)))
+      return created
     },
     async update(id: string, input: UpdateSubtask) {
       const [row] = await tx.update(subtasks).set({

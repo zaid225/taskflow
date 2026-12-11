@@ -13,6 +13,8 @@ import { TaskWorkspace } from '@/features/tasks/task-workspace'
 import { DesignSystemPage } from '@/pages/design-system-page'
 import { NotFoundPage } from '@/pages/not-found-page'
 
+const DiscussionPage = lazy(() => import('@/features/discussion/discussion-page'))
+const OrganizationsPage = lazy(() => import('@/features/organizations/organizations-page'))
 const ExecutionPage = lazy(async () => ({ default: (await import('@/features/execution/execution-page')).ExecutionPage }))
 const TimelinePage = lazy(async () => ({ default: (await import('@/features/execution/timeline-page')).TimelinePage }))
 const FocusPage = lazy(async () => ({ default: (await import('@/features/execution/focus-page')).FocusPage }))
@@ -42,6 +44,8 @@ export function AppRoutes({ configured }: { configured: boolean }) {
         <Route path="auth/session-task" element={<SessionTaskPage />} />
         <Route element={<RequireSession />}>
           <Route element={<TaskWorkspace><AppShell authenticated /></TaskWorkspace>}>
+            {import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' && <Route path="organizations/:orgId?" element={<Suspense fallback={<TaskLoading label="Loading organizations" />}><OrganizationsPage /></Suspense>} />}
+            {import.meta.env.VITE_COLLABORATION_ENABLED === 'true' && <Route path="discussion/:taskId" element={<Suspense fallback={<TaskLoading label="Loading discussion" />}><DiscussionPage /></Suspense>} />}
             <Route path="execution" element={<Suspense fallback={<TaskLoading label="Loading execution" />}><ExecutionPage /></Suspense>} />
             <Route path="timeline" element={<Suspense fallback={<TaskLoading label="Loading timeline" />}><TimelinePage /></Suspense>} />
             <Route path="focus" element={<Suspense fallback={<TaskLoading label="Loading focus" />}><FocusPage /></Suspense>} />

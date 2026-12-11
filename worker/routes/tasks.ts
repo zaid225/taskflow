@@ -1,13 +1,13 @@
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import type { ZodType } from 'zod'
+import { parse, readJson } from '../lib/request'
 import {
   createTaskSchema, reorderTaskSchema, taskIdSchema, taskQuerySchema, updateTaskSchema,
 } from '../../shared/schemas/tasks'
 import { createSubtaskSchema, updateSubtaskSchema } from '../../shared/schemas/subtasks'
 import type { SubtaskService } from '../services/subtask-service'
 import type { WorkerBindings } from '../db/client'
-import { RequestError, invalidInput, unauthenticated } from '../lib/api-error'
+import { RequestError, unauthenticated } from '../lib/api-error'
 import type { ApiEnv } from '../middleware/clerk-session'
 import type { TaskService } from '../services/task-service'
 
@@ -23,23 +23,6 @@ export type WithSubtasks = <Result>(
   taskId: string,
   action: (subtasks: SubtaskService) => Promise<Result>,
 ) => Promise<Result>
-
-function parse<T>(schema: ZodType<T>, input: unknown) {
-  const result = schema.safeParse(input)
-  if (!result.success) throw invalidInput(result.error)
-  return result.data
-}
-
-async function readJson(c: Context<ApiEnv>) {
-  if (c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-    throw new RequestError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send a JSON request body.')
-  }
-  try {
-    return await c.req.json<unknown>()
-  } catch {
-    throw new RequestError(400, 'INVALID_JSON', 'The request body is not valid JSON.')
-  }
-}
 
 export function createTaskRoutes(withTasks: WithTasks, withSubtasks: WithSubtasks) {
   const routes = new Hono<ApiEnv>()

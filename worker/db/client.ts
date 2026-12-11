@@ -8,6 +8,8 @@ export interface WorkerBindings {
   CLERK_AUTHORIZED_PARTIES?: string
   HYPERDRIVE?: Hyperdrive
   DATABASE_URL?: string
+  COLLABORATION_ENABLED?: string
+  ORGANIZATIONS_ENABLED?: string
   APP_ENV?: string
   AI_PLANNING_ENABLED?: string
   OPENAI_API_KEY?: string

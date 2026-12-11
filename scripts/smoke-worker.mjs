@@ -21,6 +21,8 @@ try {
     ['PATCH', '/tasks/' + id], ['DELETE', '/tasks/' + id],
     ['GET', '/tasks/' + id + '/subtasks'], ['POST', '/tasks/' + id + '/subtasks'],
     ['PATCH', '/tasks/' + id + '/subtasks/' + id], ['DELETE', '/tasks/' + id + '/subtasks/' + id],
+    ['GET', '/tasks/' + id + '/discussion'], ['POST', '/tasks/' + id + '/discussion'],
+    ['GET', '/organizations'], ['POST', '/organizations/redeem'],
     ['GET', '/workflows/ai/status'], ['POST', '/workflows/ai/plan'],
     ['POST', '/profile'], ['PUT', '/profile'],
   ]) {
@@ -36,7 +38,7 @@ try {
     assert.equal((await response.json()).error.code, 'NOT_FOUND')
   }
 
-  for (const path of ['/', '/dashboard', '/tasks', '/tasks/' + id, '/board', '/calendar', '/execution', '/timeline', '/focus', '/workflows', '/workflows?studio=ai', '/profile', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/sso-callback']) {
+  for (const path of ['/', '/dashboard', '/tasks', '/tasks/' + id, '/discussion/' + id, '/board', '/calendar', '/execution', '/timeline', '/focus', '/workflows', '/workflows?studio=ai', '/profile', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/sso-callback']) {
     const response = await fetch(origin + path, { headers: { Accept: 'text/html' } })
     assert.equal(response.status, 200, path)
     assert.match(response.headers.get('content-type') ?? '', /text\/html/)

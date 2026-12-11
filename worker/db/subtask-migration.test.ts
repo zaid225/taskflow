@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 it('declares an additive owner-bound cascade and restricted RLS migration', () => {
   const sql = readFileSync('drizzle/0002_subtasks.sql', 'utf8')
   const migrations = readMigrationFiles({ migrationsFolder: 'drizzle' })
-  expect(migrations).toHaveLength(3)
+  expect(migrations[2].sql.join('\n')).toContain('subtasks_parent_owner_fk')
   expect(migrations[1].folderMillis).toBeLessThan(migrations[2].folderMillis)
   expect(sql.indexOf('CREATE UNIQUE INDEX')).toBeLessThan(sql.indexOf('FOREIGN KEY'))
   expect(sql).toMatch(/FOREIGN KEY \("task_id","user_id"\) REFERENCES "public"\."tasks" \("id","user_id"\) ON DELETE CASCADE/)

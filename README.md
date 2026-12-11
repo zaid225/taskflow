@@ -30,3 +30,7 @@ After approval, run `npm run build` followed by `npx --no-install wrangler deplo
 The custom UI supports email-code verification. Other Clerk verification factors and unsupported session tasks show recovery guidance. A hosted assessment preview using Clerk development keys has Clerk’s development-instance restrictions.
 
 The [live assessment preview](https://taskflow.zaidansari2249.workers.dev) passed public route, health, and signed-out API checks. A real Clerk session verified hosted task and profile persistence. Source code is available in the [TaskFlow GitHub repository](https://github.com/zaid225/taskflow). See the [assessment submission draft](docs/assessment-submission.md).
+
+Ticket-to-project conversion, threaded comments and private Realtime setup are available behind the collaboration flags. See the [setup and two-account test guide](docs/ticket-discussions.md).
+
+The custom organization foundation is available locally behind separate Worker and Vite flags. Its [implementation status and isolated setup](docs/organization-tenancy.md#local-implementation-status) cover workspace creation, private invitations and membership management.

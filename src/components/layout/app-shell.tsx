@@ -10,7 +10,7 @@ export function AppShell({ authenticated = false }: { authenticated?: boolean })
   const { pathname, search } = useLocation()
   const sidebarTrigger = useRef<HTMLButtonElement>(null)
   const title = navigation.find(({ to }) => to === activeNavigationPath(pathname, search))?.title
-    ?? (pathname === '/' ? 'Overview' : pathname === '/profile' ? 'Profile' : matchPath('/tasks/:taskId', pathname) ? 'Task details' : 'Page not found')
+    ?? (import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' && matchPath('/organizations/:orgId',pathname) ? 'Organization' : import.meta.env.VITE_COLLABORATION_ENABLED === 'true' && matchPath('/discussion/:taskId', pathname) ? 'Ticket discussion' : pathname === '/' ? 'Overview' : pathname === '/profile' ? 'Profile' : matchPath('/tasks/:taskId', pathname) ? 'Task details' : 'Page not found')
 
   useEffect(() => {
     document.title = `${title} | TaskFlow`

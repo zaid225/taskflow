@@ -22,6 +22,20 @@
       "when": 1795351962943,
       "tag": "0002_subtasks",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796985506335,
+      "tag": "0003_ticket_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797013889071,
+      "tag": "0004_organization_foundation",
+      "breakpoints": true
     }
   ]
 }

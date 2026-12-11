@@ -1,3 +1,4 @@
+import type { Discussion, DiscussionAction } from '../../../../shared/schemas/discussion'
 import {
   createSubtaskSchema, updateSubtaskSchema, type CreateSubtask, type Subtask, type UpdateSubtask,
 } from '../../../../shared/schemas/subtasks'
@@ -16,6 +17,7 @@ export class TaskApiError extends Error {
 }
 
 function messageFor(status: number, body: Partial<ApiError> | null) {
+  if (body?.error?.code === 'DISCUSSION_CHANGED') return 'The discussion changed. Refresh and review your selection.'
   if (status === 401) return 'Your session has expired. Sign in again and retry.'
   if (status === 403) return 'You do not have access to this task.'
   if (body?.error?.code === 'SUBTASK_NOT_FOUND') return 'This subtask is no longer available.'
@@ -49,6 +51,8 @@ export function createTaskApi(getToken: () => Promise<string | null>) {
   const item = (id: string) => '/' + encodeURIComponent(id)
   const subtaskPath = (taskId: string) => item(taskId) + '/subtasks'
   return {
+    discussion: (id: string, signal?: AbortSignal) => request<Discussion>(item(id) + '/discussion', { signal }),
+    changeDiscussion: (id: string, action: DiscussionAction) => request<void>(item(id) + '/discussion', { method: 'POST', body: JSON.stringify(action) }),
     listSubtasks: (taskId: string, signal?: AbortSignal) => request<Subtask[]>(subtaskPath(taskId), { signal }),
     createSubtask: (taskId: string, input: CreateSubtask) => request<Subtask>(subtaskPath(taskId), {
       method: 'POST', body: JSON.stringify(createSubtaskSchema.parse(input)),
