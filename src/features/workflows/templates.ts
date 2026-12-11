@@ -9,9 +9,29 @@ const templates: Record<string, Step[]> = {
   'Release and Deployment': [['task', 'Run the release checks'], ['approval', 'Review release readiness'], ['task', 'Deploy to staging'], ['task', 'Run smoke tests'], ['milestone', 'Production approval']],
   'Incident Resolution': [['task', 'Assess impact'], ['task', 'Contain the incident'], ['task', 'Verify recovery'], ['task', 'Document follow-up actions']],
 }
-export const templateNames = Object.keys(templates)
+export const launchTemplate = 'Launch day: go or roll back'
+export const templateNames = [...Object.keys(templates), launchTemplate]
+
+function launchRehearsal(): PlanGraph {
+  const start = makeNode('start', { x: 0, y: 90 }, 'Canary release')
+  const decision = makeNode('decision', { x: 240, y: 90 }, 'What do the metrics show?')
+  decision.description = 'The release is serving 5% of traffic. Choose the signal your team sees.'
+  const promote = makeNode('task', { x: 490, y: 0 }, 'Expand the rollout')
+  const revert = makeNode('task', { x: 490, y: 200 }, 'Restore the previous version')
+  const shipped = makeNode('end', { x: 750, y: 0 }, 'Launch complete')
+  const recovered = makeNode('end', { x: 750, y: 200 }, 'Service recovered')
+  const connect = (from: PlanNode, to: PlanNode, label = '') => ({
+    id: crypto.randomUUID(), source: from.id, target: to.id, label,
+  })
+  return {
+    version: 1, nodes: [start, decision, promote, revert, shipped, recovered],
+    edges: [connect(start, decision), connect(decision, promote, 'Healthy'),
+      connect(decision, revert, 'Errors rising'), connect(promote, shipped), connect(revert, recovered)],
+  }
+}
 
 export function workflowTemplate(name: string): PlanGraph {
+  if (name === launchTemplate) return launchRehearsal()
   const steps: Step[] = [['start', 'Start'], ...(templates[name] ?? []), ['end', 'End']]
   const nodes = steps.map(([kind, title], index) => makeNode(kind, { x: (index % 4) * 240, y: Math.floor(index / 4) * 140 }, title))
   return {

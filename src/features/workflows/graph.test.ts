@@ -14,7 +14,7 @@ function graph(nodes: PlanNode[], connections: [string, string, string?][]): Pla
 
 describe('workflow graph', () => {
   it('validates every template and creates only actionable task drafts', () => {
-    expect(templateNames).toHaveLength(6)
+    expect(templateNames).toHaveLength(7)
     for (const name of templateNames) {
       const plan = workflowTemplate(name)
       const result = analyzeGraph(plan)

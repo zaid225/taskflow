@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { analyzeGraph } from './graph'
 import { nodeLabels, type PlanGraph } from './model'
 import { WorkflowCanvas } from './workflow-canvas'
+import { BranchRehearsal } from './branch-rehearsal'
 import { PresenterCoach } from './presenter-coach'
 
 export function WorkflowPresentation({ graph }: { graph: PlanGraph }) {
@@ -17,6 +18,7 @@ export function WorkflowPresentation({ graph }: { graph: PlanGraph }) {
 function PresentationStages({ graph }: { graph: PlanGraph }) {
   const analysis = useMemo(() => analyzeGraph(graph), [graph])
   const stages = analysis.order.length === graph.nodes.length ? analysis.order.flatMap(id => analysis.nodes.get(id) ?? []) : graph.nodes
+  const [branchMode, setBranchMode] = useState(false)
   const [index, setIndex] = useState(0)
   const [coach, setCoach] = useState(false)
   const [fitVersion, setFitVersion] = useState(0)
@@ -31,7 +33,7 @@ function PresentationStages({ graph }: { graph: PlanGraph }) {
     <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55" />
     <Dialog.Content className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 sm:p-6"
       onKeyDown={event => {
-        if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+        if (branchMode || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault()
           step(event.key === 'ArrowLeft' ? -1 : 1)
@@ -40,9 +42,14 @@ function PresentationStages({ graph }: { graph: PlanGraph }) {
       <div className="mx-auto max-w-7xl space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div><Dialog.Title className="text-2xl font-semibold">Workflow presentation</Dialog.Title>
-            <Dialog.Description className="text-sm text-muted-foreground">Read-only. Use Left and Right to move through stages, or Escape to exit.</Dialog.Description></div>
+            <Dialog.Description className="text-sm text-muted-foreground">{branchMode ? 'Follow a connection to explore its outcome. Escape returns to the editor.' : 'Use Left and Right to move through stages, or Escape to exit.'}</Dialog.Description></div>
           <Dialog.Close asChild><Button variant="outline">Return to editor</Button></Dialog.Close>
         </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Presentation mode">
+          <Button variant={branchMode ? 'outline' : 'secondary'} aria-pressed={!branchMode} onClick={() => setBranchMode(false)}>Stage walkthrough</Button>
+          <Button variant={branchMode ? 'secondary' : 'outline'} aria-pressed={branchMode} onClick={() => setBranchMode(true)}>Branch rehearsal</Button>
+        </div>
+        {branchMode ? <BranchRehearsal graph={graph} /> : <>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={index === 0} onClick={() => step(-1)}>Previous stage</Button>
           <Button variant="outline" disabled={index === stages.length - 1} onClick={() => step(1)}>Next stage</Button>
@@ -55,8 +62,8 @@ function PresentationStages({ graph }: { graph: PlanGraph }) {
           <p className="text-sm text-muted-foreground">Incoming steps: {(analysis.incoming.get(stage.id) ?? []).map(edge => analysis.nodes.get(edge.source)?.title || 'Untitled').join(', ') || 'None'}</p>
         </section>
         <details className="rounded-xl border bg-card p-3" onToggle={event => setCoach(event.currentTarget.open)}>
-          <summary className="cursor-pointer font-medium">Rehearse an on-camera demo</summary>
-          {coach && <div className="mt-3"><PresenterCoach /></div>}
+          <summary className="cursor-pointer font-medium">Rehearse an on-camera demo <span className="text-sm font-normal text-muted-foreground">· Hands-free controls</span></summary>
+          {coach && <div className="mt-3"><PresenterCoach controls={{ title: stage.title, index, count: stages.length, step }} /></div>}
         </details>
         <WorkflowCanvas key={fitVersion} graph={graph} readOnly selected={{ kind: 'node', id: stage.id }}
           select={selection => {
@@ -64,6 +71,7 @@ function PresentationStages({ graph }: { graph: PlanGraph }) {
             const next = stages.findIndex(node => node.id === selection.id)
             if (next >= 0) setIndex(next)
           }} connect={() => undefined} move={() => undefined} />
+        </>}
       </div>
     </Dialog.Content>
   </Dialog.Portal>

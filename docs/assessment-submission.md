@@ -46,3 +46,7 @@ Use the verified preview URL for the on-camera recording.
 ### Rehearse in TaskFlow
 
 Open Workflows, load a starter template, and choose **Present workflow** → **Rehearse an on-camera demo**. Start the 90-second cue track and optionally enable the camera preview. The preview requests video only and stays in the browser. Use a screen recorder to capture the walkthrough.
+
+For hands-free stage changes, choose **Hands-free presenting**, allow the camera, and hold still for a moment. Wave inside the upper-right **Next** pad until its bar fills. Lower your hand briefly, then wave in the upper-left **Back** pad to go back. The pads follow the mirrored image. Motion is processed in the tab. Turning off hands-free controls leaves the camera preview open. **Turn camera off**, closing the coach, or leaving Presentation releases the camera.
+
+The public `/demo/launch` page rehearses a canary rollout with a built-in example. Follow the healthy branch to launch, rewind to the decision, and choose rising errors to rehearse recovery. Inside Workflow Studio, **Present workflow → Branch rehearsal** follows the connections in your own graph. Rehearsal state lasts for the current view.
