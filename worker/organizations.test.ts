@@ -30,6 +30,8 @@ async function payload<T>(res: Response): Promise<T> {
 beforeAll(async () => {
   await pg.exec('create role taskflow_runtime;create role anon;create role authenticated;create role service_role;')
   await pg.exec(await readFile(new URL('../drizzle/0004_organization_foundation.sql', import.meta.url), 'utf8'))
+  await pg.exec("create type public.task_status as enum ('todo','in_progress','done')")
+  await pg.exec(await readFile(new URL('../drizzle/0005_organization_projects.sql', import.meta.url),'utf8'))
   await pg.exec('set role taskflow_runtime')
 }, 30000)
 afterAll(() => pg.close())
@@ -88,4 +90,31 @@ it('denies expired, revoked and unverified invitations and direct runtime member
   const unverified = await payload<{ code: string }>(await request('owner', path, 'POST', { email: 'unverified@example.org' }))
   expect((await request('unverified', '/redeem', 'POST', { code: unverified.code, confirm: true })).status).toBe(404)
   await expect(pg.query('insert into public.organization_members(org_id,user_id,joined_via) values ($1,$2,$3)', [id, 'recipient', 'recipient@example.org'])).rejects.toMatchObject({ code: '42501' })
+})
+
+it('provisions one default project, scopes project switching and persists colored work statuses', async () => {
+  const org=crypto.randomUUID()
+  const path='/'+org+'/projects'
+  for(let i=0;i<2;i++)await request('manager','','POST',{id:org,name:'Team'})
+  expect(await payload(await request('manager',path))).toEqual([{id:org,name:'General',status:'todo'}])
+  const project=crypto.randomUUID()
+  const selected=path+'/'+project
+  expect((await request('manager',path,'POST',{id:project,name:'Roadmap'})).status).toBe(201)
+  expect((await request('manager',selected,'PATCH',{status:'in_progress'})).status).toBe(204)
+  const {code}=await payload<{code:string}>(await request('manager','/'+org+'/invitations','POST',{email:'editor@example.org'}))
+  await request('editor','/redeem','POST',{code,confirm:true})
+  expect(await payload(await request('editor',path))).toEqual([])
+  const {people}=await payload<{people:{id:string}[]}>(await request('manager','/'+org))
+  expect((await request('manager',selected+'/members','PUT',{member:people[0].id,grant:true})).status).toBe(204)
+  for(const kind of ['ticket','sprint','epic']){
+    const id=crypto.randomUUID()
+    expect((await request('editor',selected+'/items','POST',{id,kind,title:'Release work'})).status).toBe(204)
+    expect((await request('manager',path+'/'+org+'/items/'+id,'PATCH',{status:'done'})).status).toBe(404)
+    expect((await request('editor',selected+'/items/'+id,'PATCH',{status:'done'})).status).toBe(204)
+  }
+  const view=await payload<{items:{status:string}[]}>(await request('editor',selected))
+  expect(view.items.map(i=>i.status)).toEqual(['done','done','done'])
+  expect((await request('editor',selected,'PATCH',{status:'done'})).status).toBe(403)
+  await request('manager','/'+org+'/members/'+people[0].id,'DELETE')
+  expect((await request('editor',selected)).status).toBe(404)
 })

@@ -1,3 +1,4 @@
+import { ProjectWorkspace } from './project-workspace'
 import { useAuth } from '@clerk/react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -69,6 +70,7 @@ function Workspace({ id }: { id?: string }) {
         </form>
       </>}
       {data && <>
+        {userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
         <h2 className="text-lg font-semibold">People</h2>
         <p className="break-all text-sm">{data.ownerId} · Owner</p>
         {data.people.map(m => <div className="flex flex-wrap items-center gap-3" key={m.id}><span className="break-all">{m.userId} · Member</span>

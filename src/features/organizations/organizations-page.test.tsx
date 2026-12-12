@@ -35,3 +35,21 @@ it('requires preview and explicit acceptance and keeps owner controls out of the
   expect(steps).toEqual([false, true])
   expect(screen.queryByText('Create private invitation')).toBeNull()
 })
+
+it('opens the default project and switches the displayed work without mixing project records', async () => {
+  const org=crypto.randomUUID()
+  const other=crypto.randomUUID()
+  vi.stubGlobal('fetch',async(path:string)=>{
+    const data=path.endsWith('/projects')?[{id:org,name:'General',status:'todo'},{id:other,name:'Release',status:'in_progress'}]:
+      path.includes('/projects/')?{items:[{id:crypto.randomUUID(),kind:'epic',title:path.endsWith(other)?'Launch epic':'Planning epic',status:'done'}],members:[]}:
+      path.endsWith(org)?{id:org,name:'Workspace',ownerId:'owner',people:[],invitations:[]}:[]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org]}><QueryClientProvider client={new QueryClient()}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  await screen.findByText('Planning epic')
+  fireEvent.change(screen.getByLabelText('Active project'),{target:{value:other}})
+  await screen.findByText('Launch epic')
+  expect(screen.queryByText('Planning epic')).toBeNull()
+})

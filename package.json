@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "NODE_EXTRA_CA_CERTS=${NODE_EXTRA_CA_CERTS:-./prod-ca-2021.crt} vite",
     "build": "npm run typecheck && vite build",
+    "build:release": "VITE_ORGANIZATIONS_ENABLED=true npm run build",
     "lint": "eslint .",
     "preview": "vite preview",
     "cf:types": "wrangler types --include-env=false --include-main-module=false",

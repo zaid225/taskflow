@@ -17,7 +17,7 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
 
 export function StatusBadge({ status }: { status: TaskStatus }) {
   return (
-    <Badge variant="outline" className={status === 'in_progress' ? 'bg-accent text-accent-foreground' : undefined}>
+    <Badge variant="outline" className={{todo:'bg-muted text-muted-foreground',in_progress:'bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200',done:'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'}[status]}>
       {statusLabels[status]}
     </Badge>
   )

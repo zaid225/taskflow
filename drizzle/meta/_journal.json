@@ -36,6 +36,13 @@
       "when": 1797013889071,
       "tag": "0004_organization_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797052667325,
+      "tag": "0005_organization_projects",
+      "breakpoints": true
     }
   ]
 }

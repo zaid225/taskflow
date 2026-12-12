@@ -120,3 +120,23 @@ export const orgInvites = pgTable('organization_invitations', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   acceptedBy: uuid('accepted_by').references(() => orgMembers.id, { onDelete: 'cascade' }),
 }, t => [index('org_invites_org_email').on(t.orgId,t.email)]).enableRLS()
+
+export const orgProjects = pgTable('organization_projects', {
+  id: uuid('id').primaryKey(),
+  orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  status: taskStatus('status').default('todo').notNull(),
+}, t => [index('org_projects_org_idx').on(t.orgId), check('org_project_name', sql`length(trim(${t.name})) >= 2`)]).enableRLS()
+
+export const projectEditors = pgTable('organization_project_editors', {
+  projectId: uuid('project_id').notNull().references(() => orgProjects.id, { onDelete: 'cascade' }),
+  memberId: uuid('member_id').notNull().references(() => orgMembers.id, { onDelete: 'cascade' }),
+}, t => [uniqueIndex('project_editor_unique').on(t.projectId,t.memberId)]).enableRLS()
+
+export const projectWork = pgTable('organization_work_items', {
+  id: uuid('id').primaryKey(),
+  projectId: uuid('project_id').notNull().references(() => orgProjects.id, { onDelete: 'cascade' }),
+  kind: varchar('kind',{length:10}).$type<'ticket' | 'sprint' | 'epic'>().notNull(),
+  title: varchar('title',{length:160}).notNull(),
+  status: taskStatus('status').default('todo').notNull(),
+}, t => [index('org_work_project_idx').on(t.projectId), check('org_work_kind',sql`${t.kind} in ('ticket','sprint','epic')`),check('org_work_title',sql`length(trim(${t.title})) >= 3`)]).enableRLS()

@@ -1,3 +1,6 @@
+import { newProject,newWork,statusChange,projectAccess } from '../../shared/schemas/project-work'
+import { orgProjectService } from '../services/org-project-service'
+import { orgProjectRepository } from '../repositories/org-project-repository'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createOrganization, inviteDigest, inviteMember, orgIdSchema, redeemInvitation } from '../../shared/schemas/organizations'
@@ -24,6 +27,39 @@ export function organizationRoutes(connect: typeof openDatabase) {
     try { return await withClerkTransaction(db, actor, tx => action(organizationService(organizationRepository(tx, actor), actor))) }
     finally { await close() }
   }
+  type Projects = ReturnType<typeof orgProjectService>
+  async function projects<T>(c: Context<ApiEnv>, action: (service: Projects) => Promise<T>) {
+    const org = id(c)
+    const actor = c.get('userId')
+    const {db,close} = connect(c.env)
+    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org), organizationRepository(tx,actor),actor,org))) }
+    finally { await close() }
+  }
+  const pid = (c:Context<ApiEnv>)=>parse(orgIdSchema,c.req.param('project'))
+  const base = '/:org/projects'
+  const path = '/:org/projects/:project'
+  app.get(base,async c=>c.json({data:await projects(c,s=>s.list())}))
+  app.post(base,async c=>{
+    const input=parse(newProject,await readJson(c))
+    return c.json({data:await projects(c,s=>s.create(input))},201)
+  })
+  app.get(path,async c=>c.json({data:await projects(c,s=>s.details(pid(c)))}))
+  app.patch(path,async c=>{
+    const {status}=parse(statusChange,await readJson(c))
+    await projects(c,s=>s.update(pid(c),status));return c.body(null,204)
+  })
+  app.put(path+'/members',async c=>{
+    const {member,grant}=parse(projectAccess,await readJson(c))
+    await projects(c,s=>s.membership(pid(c),member,grant));return c.body(null,204)
+  })
+  app.post(path+'/items',async c=>{
+    const input=parse(newWork,await readJson(c))
+    await projects(c,s=>s.add(pid(c),input));return c.body(null,204)
+  })
+  app.patch(path+'/items/:item',async c=>{
+    const {status}=parse(statusChange,await readJson(c))
+    await projects(c,s=>s.updateItem(pid(c),parse(orgIdSchema,c.req.param('item')),status));return c.body(null,204)
+  })
   app.get('/', async c => c.json({ data: await run(c, s => s.list()) }))
   app.post('/', async c => {
     const input = parse(createOrganization, await readJson(c))
