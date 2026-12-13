@@ -1,3 +1,4 @@
+import { WorkspaceSwitcher } from '@/features/organizations/workspace-switcher'
 import { ListChecks } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { activeNavigationPath, developmentNavigation, navigationGroups } from '@/app/navigation'
@@ -22,10 +23,12 @@ export function AppSidebar({ authenticated, onMobileClose }: { authenticated: bo
           </span>
           <span className="font-semibold group-data-[collapsible=icon]:sr-only">TaskFlow</span>
         </div>
+        {authenticated && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' &&
+          <WorkspaceSwitcher close={() => { if (isMobile) setOpenMobile(false) }} />}
       </SidebarHeader>
       <SidebarContent>
         {groups.map(({ label, items }) => <SidebarGroup key={label}>
-          <SidebarGroupLabel>{label}</SidebarGroupLabel>
+          <SidebarGroupLabel>{authenticated && label === 'Workspace' && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' ? 'Personal tasks' : label}</SidebarGroupLabel>
           <nav aria-label={label}>
             <SidebarMenu>
               {items.map(({ to, title, icon: Icon }) => (

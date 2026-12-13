@@ -53,3 +53,26 @@ it('opens the default project and switches the displayed work without mixing pro
   await screen.findByText('Launch epic')
   expect(screen.queryByText('Planning epic')).toBeNull()
 })
+
+it('keeps people management separate from the project board and restores the project after switching tabs', async () => {
+  const org = crypto.randomUUID()
+  const project = crypto.randomUUID()
+  const workspace = { id: org, name: 'Studio', ownerId: 'recipient' }
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/projects')) return Response.json({ data: [{ id: project, name: 'Release', status: 'todo' }] })
+    if (path.endsWith(project)) return Response.json({ data: { items: [], members: [] } })
+    if (path.endsWith(org)) return Response.json({ data: { ...workspace, people: [], invitations: [] } })
+    return Response.json({ data: [workspace] })
+  })
+  render(<MemoryRouter initialEntries={['/organizations/' + org + '?project=' + project]}><QueryClientProvider client={new QueryClient()}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage />} /></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Board' }))
+  expect(screen.getByRole('button', { name: 'Board' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByText('Invite by verified email')).toBeNull()
+  fireEvent.click(screen.getByRole('link', { name: /People/ }))
+  await screen.findByLabelText('Invite by verified email')
+  expect(screen.queryByRole('button', { name: 'Board' })).toBeNull()
+  fireEvent.click(screen.getByRole('link', { name: 'Projects' }))
+  expect((await screen.findByLabelText('Active project') as HTMLSelectElement).value).toBe(project)
+})

@@ -118,3 +118,19 @@ it('provisions one default project, scopes project switching and persists colore
   await request('manager','/'+org+'/members/'+people[0].id,'DELETE')
   expect((await request('editor',selected)).status).toBe(404)
 })
+
+it('provisions one owned organization with General even for an invited member', async () => {
+  const joined = crypto.randomUUID()
+  await request('host', '', 'POST', { id: joined, name: 'Shared' })
+  const invite = await payload<{code:string}>(await request('host', '/' + joined + '/invitations', 'POST', {email:'newcomer@example.org'}))
+  await request('newcomer', '/redeem', 'POST', {code:invite.code, confirm:true})
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rows = await payload<{id:string;ownerId:string}[]>(await request('newcomer', '/bootstrap', 'POST'))
+    expect(rows).toHaveLength(2)
+    const owned = rows.filter(row => row.ownerId === 'newcomer')
+    expect(owned).toHaveLength(1)
+    expect(await payload(await request('newcomer', '/' + owned[0].id + '/projects'))).toEqual([
+      {id:owned[0].id, name:'General', status:'todo'},
+    ])
+  }
+})

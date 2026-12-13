@@ -1,4 +1,4 @@
-import { Building2, Activity, CalendarDays, Columns3, Focus, LayoutDashboard, ListTodo, PanelsTopLeft, Sparkles, Timer, UserRound, Workflow } from 'lucide-react'
+import { Activity, CalendarDays, Columns3, Focus, LayoutDashboard, ListTodo, PanelsTopLeft, Sparkles, Timer, UserRound, Workflow } from 'lucide-react'
 
 export const navigationGroups = [
   { label: 'Workspace', items: [
@@ -15,7 +15,6 @@ export const navigationGroups = [
   ] },
   { label: 'Personal', items: [
     { to: '/focus', title: 'My Focus', icon: Focus },
-    ...(import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' ? [{to: '/organizations', title: 'Organizations', icon: Building2}] : []),
     { to: '/profile', title: 'Profile', icon: UserRound },
   ] },
 ]

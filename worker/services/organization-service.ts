@@ -15,7 +15,16 @@ export function organizationService(repo: ReturnType<typeof organizationReposito
   }
   return {
     list: repo.list,
+    async bootstrap() {
+      // Serialize first visits across tabs. Joined workspaces do not count as owned.
+      await repo.lockIssuer()
+      const current = await repo.list()
+      if (current.some(org => org.ownerId === actor)) return current
+      await repo.create({ id: crypto.randomUUID(), name: 'My workspace' })
+      return repo.list()
+    },
     async create(input: Organization) {
+      await repo.lockIssuer()
       await repo.create(input)
       const org = await repo.find(input.id)
       if (!org || org.ownerId !== actor || org.name !== input.name) throw new RequestError(409, 'CONFLICT', 'Creation request conflicts with an existing workspace.')

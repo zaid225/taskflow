@@ -60,6 +60,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
     const {status}=parse(statusChange,await readJson(c))
     await projects(c,s=>s.updateItem(pid(c),parse(orgIdSchema,c.req.param('item')),status));return c.body(null,204)
   })
+  app.post('/bootstrap', async c => c.json({ data: await run(c, s => s.bootstrap()) }))
   app.get('/', async c => c.json({ data: await run(c, s => s.list()) }))
   app.post('/', async c => {
     const input = parse(createOrganization, await readJson(c))
