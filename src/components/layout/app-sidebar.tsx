@@ -1,5 +1,6 @@
 import { WorkspaceSwitcher } from '@/features/organizations/workspace-switcher'
-import { ListChecks } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronRight, ListChecks } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { activeNavigationPath, developmentNavigation, navigationGroups } from '@/app/navigation'
 import {
@@ -12,24 +13,31 @@ export function AppSidebar({ authenticated, onMobileClose }: { authenticated: bo
   const active = activeNavigationPath(pathname, search)
   const workspace = authenticated ? navigationGroups : [{ ...navigationGroups[0], items: navigationGroups[0].items.filter(item => item.to !== '/timeline') }]
   const groups = [...workspace, ...(developmentNavigation.length ? [{ label: 'Development', items: developmentNavigation }] : [])]
-  const { isMobile, setOpenMobile } = useSidebar()
+  const { isMobile, setOpenMobile, state } = useSidebar()
+  const [showPlanning,setShowPlanning] = useState(false)
+  const foldPlanning = (isMobile || state==='expanded') && !navigationGroups.find(g=>g.label==='Planning')?.items.some(item=>item.to===active)
 
   return (
-    <Sidebar collapsible="icon" className="border-sidebar-border" onMobileClose={onMobileClose}>
-      <SidebarHeader className="border-b border-sidebar-border">
+    <Sidebar variant="inset" collapsible="icon" className="border-sidebar-border" onMobileClose={onMobileClose}>
+      <SidebarHeader className="pb-0">
         <div className="flex h-9 items-center gap-2.5 px-1">
-          <span className="grid size-6 shrink-0 place-items-center rounded-md bg-sidebar-accent text-sidebar-accent-foreground">
+          <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
             <ListChecks className="size-4" aria-hidden="true" />
           </span>
-          <span className="font-semibold group-data-[collapsible=icon]:sr-only">TaskFlow</span>
+          <span className="text-sm font-semibold tracking-tight group-data-[collapsible=icon]:sr-only">TaskFlow</span>
         </div>
-        {authenticated && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' &&
-          <WorkspaceSwitcher close={() => { if (isMobile) setOpenMobile(false) }} />}
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="gap-0">
+        {authenticated && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' &&
+          <SidebarGroup><WorkspaceSwitcher close={() => { if (isMobile) setOpenMobile(false) }} /></SidebarGroup>}
         {groups.map(({ label, items }) => <SidebarGroup key={label}>
-          <SidebarGroupLabel>{authenticated && label === 'Workspace' && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' ? 'Personal tasks' : label}</SidebarGroupLabel>
-          <nav aria-label={label}>
+          {label==='Planning' && foldPlanning ?
+            <button type="button" className="flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={showPlanning} onClick={()=>setShowPlanning(!showPlanning)}>
+              <ChevronRight className={'size-4 '+(showPlanning?'rotate-90':'')}/>Planning tools
+            </button> :
+          <SidebarGroupLabel>{authenticated && label === 'Workspace' && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' ? 'Personal tasks' : label}</SidebarGroupLabel>}
+          <nav hidden={label==='Planning' && foldPlanning && !showPlanning} aria-label={label}>
             <SidebarMenu>
               {items.map(({ to, title, icon: Icon }) => (
                 <SidebarMenuItem key={to}>

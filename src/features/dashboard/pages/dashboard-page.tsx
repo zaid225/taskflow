@@ -23,11 +23,11 @@ export function DashboardPage() {
   const { dialog, setDialog } = useTaskDialogs()
   const create = () => setDialog({ type: 'create' })
   return (
-    <div className="space-y-8">
-      <section className="flex flex-wrap items-start justify-between gap-4 rounded-xl border bg-card px-5 py-7 sm:px-7">
-        <div className="space-y-2">
+    <div className="space-y-5">
+      <section className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
+        <div className="space-y-1">
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Workspace overview</h1>
-          <p className="max-w-xl text-muted-foreground">Track progress and pick up where you left off.</p>
+          <p className="max-w-xl text-sm text-muted-foreground">Track progress and pick up where you left off.</p>
         </div>
         <Button type="button" onClick={create}><Plus /> New task</Button>
       </section>

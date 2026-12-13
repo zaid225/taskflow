@@ -1,3 +1,9 @@
+import { Documents } from './documents'
+import { WorkspaceRules } from './workspace-rules'
+import { UserRound } from 'lucide-react'
+import { WorkspaceOverview } from './workspace-overview'
+import { AnnualPlan } from './annual-plan'
+import { SettingsPanel, WorkspaceLogo } from './workspace-settings'
 import { useOrganizationApi, useWorkspaces } from './use-workspaces'
 import { ProjectWorkspace } from './project-workspace'
 import { useAuth } from '@clerk/react'
@@ -16,6 +22,11 @@ export default function OrganizationsPage() {
 function Workspace({ id }: { id?: string }) {
   const { userId } = useAuth()
   const [params] = useSearchParams()
+  const overview = params.get('view') === 'work'
+  const docs=params.get('view')==='documents'
+  const rules=params.get('view')==='rules'
+  const billing = params.get('view') === 'billing'
+  const settings = params.get('view') === 'settings'
   const people = params.get('view') === 'people'
   const api = useOrganizationApi()
   const cache = useQueryClient()
@@ -26,6 +37,7 @@ function Workspace({ id }: { id?: string }) {
   const [code, setCode] = useState('')
   const [issued, setIssued] = useState('')
   const [preview, setPreview] = useState<Organization | null>(null)
+  const [memberSearch,setMemberSearch] = useState('')
   const [remove, setRemove] = useState('')
   const scope = ['organizations', userId]
   const list = useWorkspaces()
@@ -38,15 +50,20 @@ function Workspace({ id }: { id?: string }) {
     catch { /* Storage is optional. */ }
   }, [data, userId])
   const owner = !!data && data.ownerId === userId
-  return <section className="mx-auto max-w-6xl space-y-5">
+  return <section className="min-w-0 space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <Link to="/organizations" className="text-sm text-muted-foreground hover:underline">{id ? 'Organizations /' : 'Workspace settings'}</Link>
-        <h1 className="break-words text-2xl font-semibold tracking-tight">{data?.name ?? 'Organizations'}</h1>
+        <Link to="/organizations" className="text-xs text-muted-foreground hover:underline">{id ? 'Organizations /' : 'Workspace settings'}</Link>
+        <h1 className="flex items-center gap-3 break-words text-2xl font-semibold tracking-tight">{data && <WorkspaceLogo name={data.name} path={'/'+data.id}/>}{data?.name ?? 'Organizations'}</h1>
       </div>
-      {data && <nav aria-label="Organization sections" className="flex gap-1 rounded-lg bg-muted p-1">
-        <Button asChild variant={people ? 'ghost' : 'outline'} size="sm"><Link to={'/organizations/'+id+(params.has('project')?'?project='+params.get('project'):'')}>Projects</Link></Button>
+      {data && <nav aria-label="Organization sections" className="workspace-tabs flex max-w-full gap-1 overflow-x-auto pb-1">
+        <Button asChild variant={people || settings || overview || billing || docs || rules ? 'ghost' : 'outline'} size="sm"><Link to={'/organizations/'+id+(params.has('project')?'?project='+params.get('project'):'')}>Projects</Link></Button>
+        <Button asChild variant={overview?'outline':'ghost'} size="sm"><Link to="?view=work">My work</Link></Button>
         <Button asChild variant={people ? 'outline' : 'ghost'} size="sm"><Link to={{search:'?'+new URLSearchParams({...Object.fromEntries(params),view:'people'})}}>People ({data.people.length+1})</Link></Button>
+        <Button asChild variant={settings ? 'outline' : 'ghost'} size="sm"><Link to={{search:'?'+new URLSearchParams({...Object.fromEntries(params),view:'settings'})}}>Organization settings</Link></Button>
+        <Button asChild variant={docs?'outline':'ghost'} size="sm"><Link to="?view=documents">Documents</Link></Button>
+        {owner && <Button asChild variant={rules?'outline':'ghost'} size="sm"><Link to="?view=rules">Workflow rules</Link></Button>}
+        {owner && <Button asChild variant={billing?'outline':'ghost'} size="sm"><Link to="?view=billing">Billing</Link></Button>}
       </nav>}
     </header>
     {!id && list.isSuccess && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -56,7 +73,7 @@ function Workspace({ id }: { id?: string }) {
     </div>}
     {(list.isLoading || dir.isLoading) && <p role="status">Loading workspaces…</p>}
     {(list.isError || dir.isError) && <div role="alert">Workspace unavailable. <Button variant="outline" onClick={() => void cache.invalidateQueries({ queryKey: scope })}>Retry</Button></div>}
-    <fieldset disabled={action.isPending} className="space-y-5">
+    <fieldset disabled={action.isPending} className="min-w-0 space-y-5">
       {!id && <div className="grid gap-4 md:grid-cols-2">
         <form className="space-y-3 rounded-xl border p-4" onSubmit={e => {
           e.preventDefault(); action.mutate(async () => {
@@ -77,14 +94,35 @@ function Workspace({ id }: { id?: string }) {
           <Button disabled={!/^[a-f0-9]{64}$/.test(code)}>{preview ? 'Accept invitation' : 'Review invitation'}</Button>
         </form>
       </div>}
-      {data && !people && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
+      {data && settings && <SettingsPanel name={data.name} path={'/'+data.id} owner={owner}/>}
+      {data && docs && userId && <Documents key={userId+data.id} org={data.id} userId={userId}/>}
+      {data && rules && owner && userId && <WorkspaceRules key={userId+data.id} org={data.id} userId={userId}/>}
+      {data && rules && !owner && <p role="alert">Only the workspace owner can manage rules.</p>}
+      {data && billing && !owner && <p role="alert">Only the organization owner can manage billing.</p>}
+      {data && (settings || billing) && owner && userId && <AnnualPlan key={userId+data.id} org={data.id} userId={userId}/>}
+      {data && overview && userId && <WorkspaceOverview key={userId+data.id} directory={data} userId={userId}/>}
+      {data && !people && !settings && !billing && !docs && !rules && !overview && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
       {data && people && <div className="space-y-4 rounded-xl border bg-card p-5">
-        <h2 className="text-lg font-semibold">People</h2>
-        <p className="break-all text-sm">{owner ? 'You' : data.ownerId} · Owner</p>
-        {data.people.map(m => <div className="flex flex-wrap items-center gap-3" key={m.id}><span className="break-all">{m.userId === userId ? 'You' : m.userId} · Member</span>
-          {owner && (remove === m.id ? <><Button variant="destructive" onClick={() => action.mutate(async () => {
-            await api('/' + id + '/members/' + m.id, 'DELETE'); setRemove('')
-          })}>Confirm removal</Button><Button variant="ghost" onClick={() => setRemove('')}>Cancel</Button></> : <Button variant="outline" onClick={() => setRemove(m.id)}>Remove member</Button>)}</div>)}
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">People</h2>
+          <Input className="sm:max-w-xs" type="search" aria-label="Find members" placeholder="Filter by user ID or role…" value={memberSearch} onChange={event=>setMemberSearch(event.target.value)}/>
+        </header>
+        <ul className="divide-y text-sm">
+          {[{id:'owner',userId:data.ownerId},...data.people].map(m=>{
+            const role=m.id==='owner'?'Owner':'Member'
+            const self=m.userId===userId
+            if(!(m.userId+' '+role+(self?' You':'')).toLowerCase().includes(memberSearch.trim().toLowerCase())) return null
+            return <li key={m.id} className="flex flex-wrap items-center gap-3 py-3">
+              <span className="grid size-8 place-items-center rounded-full bg-primary/10 text-primary"><UserRound className="size-4"/></span>
+              <span className="min-w-28 flex-1 break-all">{self?'You':m.userId}</span>
+              <span className="rounded-full bg-muted px-3 py-1 text-xs">{role}</span>
+              {owner && !self && (remove === m.id ? <><Button variant="destructive" onClick={() => action.mutate(async () => {
+                await api('/' + id + '/members/' + m.id, 'DELETE'); setRemove('')
+              })}>Confirm removal</Button><Button variant="ghost" onClick={() => setRemove('')}>Cancel</Button></> : <Button size="sm" variant="ghost" onClick={() => setRemove(m.id)}>Remove member</Button>)}
+            </li>
+          })}
+          <li className="hidden py-4 text-muted-foreground only:block">No matching members.</li>
+        </ul>
         {owner && <form className="space-y-3 rounded-xl border p-4" onSubmit={e => {
           e.preventDefault(); setIssued(''); action.mutate(async () => {
             const result = await api<{ code: string }>('/' + id + '/invitations', 'POST', { email }); setIssued(result.code); setEmail('')

@@ -1,4 +1,10 @@
-import { newProject,newWork,statusChange,projectAccess } from '../../shared/schemas/project-work'
+import { documentInput, markRead, workflowSettings } from '../../shared/schemas/workspace-tools'
+import { billingConsent } from '../../shared/schemas/billing'
+import { manageBilling } from '../services/billing'
+import { billingRepository } from '../repositories/billing-repository'
+import { workspaceLogo, validateLogo } from '../services/workspace-logo'
+import { workspaceSettings, logoBytes } from '../../shared/schemas/organizations'
+import { commentInput, workChange, rollover, assignment, connectRepo, importIssue, newProject,newWork,statusChange,projectAccess } from '../../shared/schemas/project-work'
 import { orgProjectService } from '../services/org-project-service'
 import { orgProjectRepository } from '../repositories/org-project-repository'
 import { Hono, type Context } from 'hono'
@@ -19,7 +25,8 @@ export function organizationRoutes(connect: typeof openDatabase) {
     if (c.env.ORGANIZATIONS_ENABLED !== 'true') throw new RequestError(404, 'NOT_FOUND', 'Workspace unavailable.')
     await next()
   })
-  app.use('*', bodyLimit({ maxSize: 4096, onError: () => { throw new RequestError(413, 'BODY_TOO_LARGE', 'Request too large.') } }))
+  const limit = (maxSize: number) => bodyLimit({ maxSize, onError: () => { throw new RequestError(413, 'BODY_TOO_LARGE', 'Request too large.') } })
+  app.use('*', (c, next) => limit(c.req.path.endsWith('/logo') ? logoBytes : c.req.path.endsWith('/documents') ? 53248 : c.req.path.endsWith('/rules') || c.req.path.includes('/items/') ? 16384 : 4096)(c, next))
   const id = (c: Context<ApiEnv>) => parse(orgIdSchema, c.req.param('org'))
   async function run<T>(c: Context<ApiEnv>, action: (service: ReturnType<typeof organizationService>) => Promise<T>) {
     const actor = c.get('userId')
@@ -27,6 +34,26 @@ export function organizationRoutes(connect: typeof openDatabase) {
     try { return await withClerkTransaction(db, actor, tx => action(organizationService(organizationRepository(tx, actor), actor))) }
     finally { await close() }
   }
+  async function billing(c:Context<ApiEnv>,action:'read'|'subscribe'|'cancel'|'invoices') {
+    const org=id(c)
+    const actor=c.get('userId')
+    c.header('Cache-Control','private, no-store')
+    if(action==='subscribe' || action==='cancel') parse(billingConsent,await readJson(c))
+    const data=await manageBilling(c.env,org,async work=>{
+      const {db,close}=connect(c.env)
+      try {
+        return await withClerkTransaction(db,actor,async tx=>{
+          await organizationService(organizationRepository(tx,actor),actor).authorize(org,true)
+          return work(billingRepository(tx,org,c.env.RAZORPAY_MODE??''))
+        })
+      } finally {await close()}
+    },action)
+    return c.json({data})
+  }
+  app.get('/:org/billing/invoices',c=>billing(c,'invoices'))
+  app.get('/:org/billing',c=>billing(c,'read'))
+  app.post('/:org/billing/subscribe',c=>billing(c,'subscribe'))
+  app.post('/:org/billing/cancel',c=>billing(c,'cancel'))
   type Projects = ReturnType<typeof orgProjectService>
   async function projects<T>(c: Context<ApiEnv>, action: (service: Projects) => Promise<T>) {
     const org = id(c)
@@ -38,12 +65,84 @@ export function organizationRoutes(connect: typeof openDatabase) {
   const pid = (c:Context<ApiEnv>)=>parse(orgIdSchema,c.req.param('project'))
   const base = '/:org/projects'
   const path = '/:org/projects/:project'
+  for (const prefix of ['/:org', path]) {
+    function scope<T>(c: Context<ApiEnv>, fn: (service: Pick<Projects, 'authorize' | 'settings' | 'saveSettings'>, key: string) => Promise<T>) {
+      return prefix === path ? projects(c, s => fn(s, pid(c))) : run(c, s => fn(s, id(c)))
+    }
+    app.get(prefix + '/settings', async c => c.json({ data: await scope(c, (s, key) => s.settings(key)) }))
+    app.put(prefix + '/settings', async c => {
+      const input = parse(workspaceSettings, await readJson(c))
+      await scope(c, (s, key) => s.saveSettings(key, input))
+      return c.body(null, 204)
+    })
+    app.on(['GET', 'PUT', 'DELETE'], prefix + '/logo', async c => {
+      const method = c.req.method
+      await scope(c, (s, key) => s.authorize(key, method !== 'GET'))
+      const logo = workspaceLogo(c.env, id(c), prefix === path ? pid(c) : undefined)
+      if (method === 'GET') {
+        c.header('Cache-Control','private, no-store')
+        const image = await logo.read()
+        if (!image) return c.body(null, 204)
+        c.header('Content-Type', 'image/png')
+        c.header('Content-Security-Policy', "default-src 'none'; sandbox")
+        return c.body(image)
+      }
+      if (method === 'DELETE') await logo.remove()
+      else {
+        const bytes = await c.req.arrayBuffer()
+        validateLogo(bytes, c.req.header('Content-Type'))
+        await logo.save(bytes)
+      }
+      return c.body(null, 204)
+    })
+  }
+  app.get('/:org/documents',async c=>c.json({data:await projects(c,s=>s.documents())}))
+  app.get('/:org/documents/:doc',async c=>{
+    const doc=parse(orgIdSchema,c.req.param('doc'))
+    return c.json({data:await projects(c,s=>s.document(doc))})
+  })
+  app.put('/:org/documents',async c=>{
+    const input=parse(documentInput,await readJson(c))
+    return c.json({data:await projects(c,s=>s.saveDocument(input))})
+  })
+  app.get('/:org/rules',async c=>c.json({data:await projects(c,s=>s.rules())}))
+  app.put('/:org/rules',async c=>{
+    const input=parse(workflowSettings,await readJson(c))
+    return c.json({data:await projects(c,s=>s.setRules(input))})
+  })
+  app.post('/:org/inbox/read',async c=>{
+    const {ids}=parse(markRead,await readJson(c))
+    await projects(c,s=>s.markRead(ids))
+    return c.body(null,204)
+  })
+  app.get('/:org/inbox',async c=>c.json({data:await projects(c,s=>s.inbox())}))
+  app.get('/:org/overview',async c=>c.json({data:await projects(c,s=>s.overview())}))
   app.get(base,async c=>c.json({data:await projects(c,s=>s.list())}))
   app.post(base,async c=>{
     const input=parse(newProject,await readJson(c))
     return c.json({data:await projects(c,s=>s.create(input))},201)
   })
   app.get(path,async c=>c.json({data:await projects(c,s=>s.details(pid(c)))}))
+  app.get(path + '/planning', async c => c.json({ data: await projects(c, s => s.planning(pid(c))) }))
+  app.put(path + '/repository', async c => {
+    const { repository } = parse(connectRepo, await readJson(c))
+    await projects(c, s => s.connect(pid(c), repository))
+    return c.body(null, 204)
+  })
+  app.put(path + '/rollover', async c => {
+    const input = parse(rollover, await readJson(c))
+    await projects(c, s => s.rollover(pid(c), input))
+    return c.body(null, 204)
+  })
+  app.put(path + '/assignment', async c => {
+    const { ticket, field, target } = parse(assignment, await readJson(c))
+    await projects(c, s => s.assign(pid(c), ticket, field, target))
+    return c.body(null, 204)
+  })
+  app.post(path + '/issues', async c => {
+    const input = parse(importIssue, await readJson(c))
+    return c.json({ data: await projects(c, s => s.importIssue(pid(c), input.repository, input.number, input.title)) })
+  })
   app.patch(path,async c=>{
     const {status}=parse(statusChange,await readJson(c))
     await projects(c,s=>s.update(pid(c),status));return c.body(null,204)
@@ -56,9 +155,20 @@ export function organizationRoutes(connect: typeof openDatabase) {
     const input=parse(newWork,await readJson(c))
     await projects(c,s=>s.add(pid(c),input));return c.body(null,204)
   })
+  const thread = path+'/items/:item/comments'
+  app.get(thread,async c=>{
+    const item = parse(orgIdSchema,c.req.param('item'))
+    return c.json({data:await projects(c,s=>s.comments(pid(c),item))})
+  })
+  app.post(thread,async c=>{
+    const item = parse(orgIdSchema,c.req.param('item'))
+    const input = parse(commentInput,await readJson(c))
+    await projects(c,s=>s.post(pid(c),item,input))
+    return c.body(null,204)
+  })
   app.patch(path+'/items/:item',async c=>{
-    const {status}=parse(statusChange,await readJson(c))
-    await projects(c,s=>s.updateItem(pid(c),parse(orgIdSchema,c.req.param('item')),status));return c.body(null,204)
+    const change=parse(workChange,await readJson(c))
+    await projects(c,s=>s.updateItem(pid(c),parse(orgIdSchema,c.req.param('item')),change));return c.body(null,204)
   })
   app.post('/bootstrap', async c => c.json({ data: await run(c, s => s.bootstrap()) }))
   app.get('/', async c => c.json({ data: await run(c, s => s.list()) }))

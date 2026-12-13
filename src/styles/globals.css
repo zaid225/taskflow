@@ -175,3 +175,51 @@
     outline-offset: 2px;
   }
 }
+
+/* Shared workspace surfaces. Keep editors and authentication forms independent. */
+[data-slot="sidebar-wrapper"], [data-slot="sidebar"][data-mobile] {
+  --sidebar: color-mix(in oklab, var(--foreground) 5%, var(--background));
+  --sidebar-accent: color-mix(in oklab, var(--foreground) 10%, var(--background));
+  --sidebar-accent-foreground: var(--foreground);
+}
+
+[data-slot="sidebar-menu-button"] {
+  font-size: 0.8125rem;
+  color: color-mix(in oklab, var(--foreground) 83%, var(--background));
+  border-radius: 0.5rem;
+}
+
+[data-slot="sidebar-menu-button"][data-active="true"] {
+  color: var(--foreground);
+  font-weight: 550;
+  background: var(--sidebar-accent);
+}
+
+.workspace-content h1 {
+  font-size: clamp(1.25rem, 1.5vw, 1.5rem);
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+}
+
+.workspace-content [data-slot="card"] {
+  box-shadow: var(--theme-shadow-2xs);
+  border-radius: 0.75rem;
+}
+
+.workspace-content nav [data-slot="button"] {
+  border-radius: 999px;
+  font-size: 0.8125rem;
+}
+
+@media (pointer: coarse) {
+  [data-slot="sidebar-menu-button"], .workspace-content nav [data-slot="button"] {
+    min-height: 2.5rem;
+  }
+}
+
+/* Keep inline navigation when the sidebar is unavailable or collapsed. */
+@media (min-width: 48rem) {
+  [data-slot="sidebar-wrapper"]:has([data-state="expanded"] [data-workspace-ready="true"]) .workspace-tabs {
+    display: none;
+  }
+}

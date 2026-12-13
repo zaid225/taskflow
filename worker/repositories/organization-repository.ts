@@ -1,3 +1,4 @@
+import type { WorkspaceSettings } from '../../shared/schemas/organizations'
 import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import { organizations, orgInvites, orgMembers } from '../db/schema'
 import type { TaskTransaction } from '../db/authenticated-transaction'
@@ -6,6 +7,9 @@ import type { Organization } from '../../shared/schemas/organizations'
 export function organizationRepository(tx: TaskTransaction, actor: string) {
   const fields = { id: organizations.id, name: organizations.name, ownerId: organizations.ownerId }
   return {
+    settings: async (id: string) => (await tx.select({ name: organizations.name, description: organizations.description })
+      .from(organizations).where(eq(organizations.id, id)))[0],
+    saveSettings: (id: string, input: WorkspaceSettings) => tx.update(organizations).set(input).where(eq(organizations.id, id)).returning({ id: organizations.id }),
     lock: (id: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id}::text,1))`),
     list: () => tx.select(fields).from(organizations).orderBy(organizations.name, organizations.id),
     find: async (id: string) => (await tx.select(fields).from(organizations).where(eq(organizations.id, id)))[0],

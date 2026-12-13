@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
+import { jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
 import { taskPriorities, taskStatuses } from '../../shared/schemas/tasks'
 
 export const taskStatus = pgEnum('task_status', taskStatuses)
@@ -101,6 +101,7 @@ export const ticketComments = pgTable('ticket_comments', {
 
 export const organizations = pgTable('organizations', {
   id: uuid('id').primaryKey(),
+  description: varchar('description', { length: 500 }).default('').notNull(),
   name: varchar('name', { length: 100 }).notNull(),
   ownerId: varchar('owner_id', { length: 255 }).notNull(),
 }, t => [check('organization_name_length', sql`length(trim(${t.name})) >= 2`)]).enableRLS()
@@ -124,6 +125,7 @@ export const orgInvites = pgTable('organization_invitations', {
 export const orgProjects = pgTable('organization_projects', {
   id: uuid('id').primaryKey(),
   orgId: uuid('org_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  description: varchar('description', { length: 500 }).default('').notNull(),
   name: varchar('name', { length: 100 }).notNull(),
   status: taskStatus('status').default('todo').notNull(),
 }, t => [index('org_projects_org_idx').on(t.orgId), check('org_project_name', sql`length(trim(${t.name})) >= 2`)]).enableRLS()
@@ -138,5 +140,75 @@ export const projectWork = pgTable('organization_work_items', {
   projectId: uuid('project_id').notNull().references(() => orgProjects.id, { onDelete: 'cascade' }),
   kind: varchar('kind',{length:10}).$type<'ticket' | 'sprint' | 'epic'>().notNull(),
   title: varchar('title',{length:160}).notNull(),
+  description: varchar('description',{length:2000}).default('').notNull(),
+  priority: taskPriority('priority').default('medium').notNull(),
+  assignee: varchar('assignee',{length:36}),
+  startDate: date('start_date'),
+  dueDate: date('due_date'),
+  points: integer('points'),
+  labels: varchar('labels',{length:32}).array().default(sql`'{}'`).notNull(),
+  revision: integer('revision').default(1).notNull(),
   status: taskStatus('status').default('todo').notNull(),
-}, t => [index('org_work_project_idx').on(t.projectId), check('org_work_kind',sql`${t.kind} in ('ticket','sprint','epic')`),check('org_work_title',sql`length(trim(${t.title})) >= 3`)]).enableRLS()
+}, t => [
+  check('work_dates',sql`${t.startDate} <= ${t.dueDate}`),
+  check('work_points',sql`${t.points} BETWEEN 0 AND 100`),
+  check('work_labels',sql`cardinality(${t.labels}) <= 8`),
+  index('org_work_project_idx').on(t.projectId), check('org_work_kind',sql`${t.kind} in ('ticket','sprint','epic')`),check('org_work_title',sql`length(trim(${t.title})) >= 3`)]).enableRLS()
+
+export const projectRepos = pgTable('project_repositories', {
+  projectId: uuid('project_id').primaryKey().references(() => orgProjects.id, { onDelete: 'cascade' }),
+  repository: varchar('repository', { length: 140 }).notNull(),
+}).enableRLS()
+
+export const ticketPlans = pgTable('project_ticket_plans', {
+  ticket: uuid('ticket').primaryKey().references(() => projectWork.id, { onDelete: 'cascade' }),
+  projectId: uuid('project_id').notNull().references(() => orgProjects.id, { onDelete: 'cascade' }),
+  sprint: uuid('sprint').references(() => projectWork.id, { onDelete: 'set null' }),
+  epic: uuid('epic').references(() => projectWork.id, { onDelete: 'set null' }),
+  source: varchar('source', { length: 180 }),
+}, t => [uniqueIndex('project_source_unique').on(t.projectId, t.source)]).enableRLS()
+
+export const issueComments = pgTable('project_issue_comments', {
+  id: uuid('id').primaryKey(),
+  itemId: uuid('item_id').notNull().references(() => projectWork.id, {onDelete:'cascade'}),
+  author: varchar('author',{length:255}).notNull(),
+  body: varchar('body',{length:1500}).notNull(),
+  parent: uuid('parent'),
+  createdAt: timestamp('created_at',{withTimezone:true}).defaultNow().notNull(),
+}, t => [
+  index('issue_thread_order').on(t.itemId,t.createdAt),
+  uniqueIndex('issue_comment_key').on(t.itemId,t.id),
+  foreignKey({columns:[t.itemId,t.parent],foreignColumns:[t.itemId,t.id],name:'issue_reply_parent'}).onDelete('cascade'),
+  check('issue_comment_body',sql`length(trim(${t.body})) > 0 AND ${t.id} <> ${t.parent}`),
+]).enableRLS()
+
+export const organizationBilling = pgTable('organization_billing', {
+  orgId: uuid('org_id').notNull().references(()=>organizations.id),
+  mode: varchar('mode',{length:4}).notNull(),
+  subscription: varchar('subscription',{length:64}),
+  cancellation: timestamp('cancellation',{withTimezone:true}),
+}, t=>[
+  uniqueIndex('billing_scope').on(t.orgId,t.mode),
+  uniqueIndex('billing_subscription').on(t.subscription),
+  check('billing_mode',sql`${t.mode} in ('test','live')`),
+]).enableRLS()
+
+export const workspaceDocuments = pgTable('workspace_documents',{
+  id:uuid('id').primaryKey(),
+  org:uuid('org_id').notNull().references(()=>organizations.id,{onDelete:'cascade'}),
+  title:varchar('title',{length:120}).notNull(),
+  body:varchar('body',{length:8000}).notNull(),
+  revision:integer('revision').notNull().default(1),
+  updatedAt:timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
+},t=>[index('documents_recent').on(t.org,t.updatedAt),
+  check('valid_document',sql`length(trim(${t.title})) >= 2 and ${t.revision} > 0`)]).enableRLS()
+
+export const inboxReceipts = pgTable('inbox_receipts',{
+  actor:varchar('actor',{length:255}).notNull(),
+  comment:uuid('comment_id').notNull().references(()=>issueComments.id,{onDelete:'cascade'}),
+},t=>[uniqueIndex('inbox_reader').on(t.comment,t.actor)]).enableRLS()
+
+export const workspaceRules = pgTable('workspace_rules',{
+  org:uuid('org_id').primaryKey().references(()=>organizations.id,{onDelete:'cascade'}),
+  config:jsonb('config').notNull(),
+}).enableRLS()

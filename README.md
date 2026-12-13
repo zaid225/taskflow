@@ -34,3 +34,13 @@ The [live assessment preview](https://taskflow.zaidansari2249.workers.dev) passe
 Ticket-to-project conversion, threaded comments and private Realtime setup are available behind the collaboration flags. See the [setup and two-account test guide](docs/ticket-discussions.md).
 
 The custom organization foundation is available locally behind separate Worker and Vite flags. Its [implementation status and isolated setup](docs/organization-tenancy.md#local-implementation-status) cover workspace creation, private invitations and membership management.
+
+## Project planning
+
+See [Backlog, public GitHub issue import and local MCP setup](docs/project-planning.md) for usage, access rules and the migration prerequisite.
+
+See [annual billing](docs/annual-billing.md) for the optional ₹12 organization plan and [module review](docs/linear-modules.md) for current capabilities and gaps.
+
+See [Workspace tools](docs/workspace-tools.md) for shared documents, inbox synchronization, workflow configuration and migration prerequisites through 0011.
+
+Organization and project logos use [private Supabase Storage](docs/storage.md).

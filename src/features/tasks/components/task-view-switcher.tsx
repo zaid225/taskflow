@@ -10,9 +10,9 @@ const views = [
 
 export function TaskViewSwitcher({ view }: { view: (typeof views)[number]['id'] }) {
   return (
-    <nav aria-label="Task view" className="flex w-fit gap-1 rounded-lg border bg-card p-1">
+    <nav aria-label="Task view" className="flex flex-wrap gap-1">
       {views.map(({ id, label, to }) => (
-        <Button key={id} asChild variant={view === id ? 'secondary' : 'ghost'}>
+        <Button key={id} size="sm" className="rounded-full border px-3" asChild variant={view === id ? 'secondary' : 'ghost'}>
           <Link to={to} aria-current={view === id ? 'page' : undefined}>{label}</Link>
         </Button>
       ))}

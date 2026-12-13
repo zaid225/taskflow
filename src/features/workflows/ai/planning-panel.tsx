@@ -158,15 +158,17 @@ export function PlanningPanel({ canvas, userId, getToken, canvasSelection, disab
         <p className="text-sm text-muted-foreground">Provider requests send the brief and the selected step details. Keep credentials and sensitive project data out of these fields.</p>
         <fieldset disabled={busy || disabled} className="min-w-0 space-y-3">
           <label className="block space-y-1 text-sm">Project or feature description
-            <TaskTextarea value={brief.description} rows={3} maxLength={3000} onChange={e => update('description', e.target.value)} />
+            <TaskTextarea placeholder="What would you like to build? Describe the outcome and who it helps…" className="min-h-32 rounded-xl bg-card p-4 shadow-sm" value={brief.description} rows={3} maxLength={3000} onChange={e => update('description', e.target.value)} />
           </label>
           <div className="flex flex-wrap gap-2">
-            <TaskSelect aria-label="Example briefs" className="w-auto max-w-full" value="" onChange={e => {
-              if (e.target.value) update('description', e.target.value)
-            }}>
-              <option value="">Load an example brief…</option>
-              {exampleBriefs.map((value, i) => <option key={value} value={value}>{['Authentication', 'CSV export', 'Staged API release'][i]}</option>)}
-            </TaskSelect>
+            <div className="grid w-full gap-2 sm:grid-cols-3" aria-label="Example briefs">
+              {exampleBriefs.map((value,i)=><button key={value} type="button"
+                className="control-focus rounded-xl border bg-card p-3 text-left hover:border-primary/50 hover:bg-muted"
+                onClick={()=>update('description',value)}>
+                <span className="block text-sm font-medium">{['Secure sign-in','Export tasks','Release an API'][i]}</span>
+                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{value}</span>
+              </button>)}
+            </div>
             <Button type="button" variant="outline" onClick={showExample}>Preview built-in example</Button>
           </div>
           <div className="grid min-w-0 gap-3 md:grid-cols-2">

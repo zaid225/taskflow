@@ -10,7 +10,12 @@ export default defineConfig(({ command, isPreview }) => ({
     react(),
     tailwindcss(),
     // Local development uses the verified-TLS URL in .dev.vars.
-    cloudflare({ config: command === 'serve' && !isPreview ? { hyperdrive: [] } : undefined }),
+    cloudflare({
+      config(worker) {
+        // Object overrides merge arrays, so clear the binding on the resolved dev config.
+        if (command === 'serve' && !isPreview) worker.hyperdrive = []
+      },
+    }),
   ],
   server: { host: '127.0.0.1', port: 8787, strictPort: true },
   optimizeDeps: {

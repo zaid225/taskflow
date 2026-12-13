@@ -43,6 +43,48 @@
       "when": 1797052667325,
       "tag": "0005_organization_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797144620219,
+      "tag": "0006_project_planning",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797145707324,
+      "tag": "0007_workspace_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797146443120,
+      "tag": "0008_project_issues",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797146620863,
+      "tag": "0009_issue_discussion",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797147172644,
+      "tag": "0010_annual_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797152432222,
+      "tag": "0011_workspace_tools",
+      "breakpoints": true
     }
   ]
 }

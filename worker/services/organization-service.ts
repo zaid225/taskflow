@@ -1,3 +1,4 @@
+import type { WorkspaceSettings } from '../../shared/schemas/organizations'
 import { normalizedEmail, type Organization } from '../../shared/schemas/organizations'
 import type { organizationRepository } from '../repositories/organization-repository'
 import { RequestError } from '../lib/api-error'
@@ -11,9 +12,22 @@ export function organizationService(repo: ReturnType<typeof organizationReposito
     await repo.lock(id)
     const org = await repo.find(id)
     if (!org) throw unavailable()
-    if (org.ownerId !== actor) throw new RequestError(403, 'OWNER_REQUIRED', 'Only the organization owner may manage members.')
+    if (org.ownerId !== actor) throw new RequestError(403, 'OWNER_REQUIRED', 'Only the organization owner may manage this organization.')
+  }
+  async function authorize(id: string, write: boolean) {
+    if (write) await owner(id)
+    else if (!await repo.find(id)) throw unavailable()
   }
   return {
+    authorize,
+    async settings(id: string) {
+      await authorize(id, false)
+      return repo.settings(id)
+    },
+    async saveSettings(id: string, input: WorkspaceSettings) {
+      await authorize(id, true)
+      if (!(await repo.saveSettings(id, input)).length) throw new RequestError(404, 'NOT_FOUND', 'Settings unavailable.')
+    },
     list: repo.list,
     async bootstrap() {
       // Serialize first visits across tabs. Joined workspaces do not count as owned.

@@ -1,4 +1,4 @@
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays, Circle, CircleCheck, CircleDashed, ChartNoAxesColumn } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import type { TaskPriority, TaskStatus } from '../../../../shared/schemas/tasks'
 import { statusLabels } from '../data/task-order'
@@ -10,15 +10,16 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 export function PriorityBadge({ priority }: { priority: TaskPriority }) {
   return (
     <Badge variant={priority === 'high' ? 'secondary' : 'outline'} className="capitalize">
-      {priority} priority
+      <ChartNoAxesColumn aria-hidden="true"/> {priority} priority
     </Badge>
   )
 }
 
-export function StatusBadge({ status }: { status: TaskStatus }) {
+export function StatusBadge({ status, label }: { status: TaskStatus; label?:string }) {
+  const Icon={todo:Circle,in_progress:CircleDashed,done:CircleCheck}[status]
   return (
     <Badge variant="outline" className={{todo:'bg-muted text-muted-foreground',in_progress:'bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200',done:'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'}[status]}>
-      {statusLabels[status]}
+      <Icon aria-hidden="true"/> {label??statusLabels[status]}
     </Badge>
   )
 }

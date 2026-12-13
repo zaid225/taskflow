@@ -6,6 +6,14 @@ export interface WorkerBindings {
   CLERK_PUBLISHABLE_KEY?: string
   CLERK_SECRET_KEY?: string
   CLERK_AUTHORIZED_PARTIES?: string
+  RAZORPAY_MODE?: string
+  RAZORPAY_KEY_ID?: string
+  RAZORPAY_KEY_SECRET?: string
+  RAZORPAY_PLAN_ID?: string
+  SUPABASE_BUCKET_REGION?: string
+  SUPABASE_STORAGE_ACCESS_KEY_ID?: string
+  SUPABASE_URL?: string
+  SUPABASE_STORAGE_SECRET_KEY?: string
   HYPERDRIVE?: Hyperdrive
   DATABASE_URL?: string
   COLLABORATION_ENABLED?: string

@@ -14,3 +14,10 @@ export interface Directory extends Organization {
   people: { id: string; userId: string }[]
   invitations: { digest: string; email: string }[]
 }
+
+export const workspaceSettings = z.strictObject({
+  name: createOrganization.shape.name,
+  description: z.string().trim().max(500),
+})
+export type WorkspaceSettings = z.infer<typeof workspaceSettings>
+export const logoBytes = 300 * 1024
