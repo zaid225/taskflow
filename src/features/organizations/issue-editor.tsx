@@ -1,3 +1,5 @@
+import { IssueDescription } from './issue-description'
+import { LabelPicker } from './label-picker'
 import { branchName, reference } from './issue-tools'
 import type { WorkflowSettings } from '../../../shared/schemas/workspace-tools'
 import { IssueThread } from './issue-thread'
@@ -8,8 +10,8 @@ import { toast } from 'sonner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { TaskSelect, TaskTextarea } from '@/features/tasks/components/task-fields'
-import { statusLabels } from '@/features/tasks/data/task-order'
+import { TaskSelect } from '@/features/tasks/components/task-fields'
+import { issueNames,issueStatuses } from '../../../shared/schemas/issue-workflow'
 import { issueFields, type WorkItem, type WorkChange } from '../../../shared/schemas/project-work'
 import { taskPriorities, taskStatuses } from '../../../shared/schemas/tasks'
 import { useOrganizationApi } from './use-workspaces'
@@ -21,6 +23,10 @@ const templates = {
   'Release checklist': 'Release scope\n\n- Review changes\n- Verify tests\n- Confirm rollback plan\n- Run smoke checks',
 }
 type Props = {
+  images:boolean
+  items:WorkItem[]
+  advanced?:boolean
+  following?:boolean
   rules?:WorkflowSettings
   item: WorkItem
   roster: Map<string,string>
@@ -29,11 +35,13 @@ type Props = {
   close: () => void
 }
 
-export function IssueEditor({rules,item, roster, path, scope, close}: Props) {
+export function IssueEditor({images,items,advanced,following,rules,item, roster, path, scope, close}: Props) {
+  const [uploading,setUploading]=useState(false)
   const [initial] = useState(item)
-  const [labels,setLabels] = useState(initial.labels?.join(', ') ?? '')
+  const [labels,setLabels] = useState(initial.labels??[])
   const [form,setForm] = useState({
     title: initial.title, description: initial.description, priority: initial.priority,
+    ...(advanced && initial.kind==='ticket'?{parentId:initial.parentId??null,blockers:initial.blockers??[]}:{}),
     status: initial.status, points: initial.points, assignee: initial.assignee,
     startDate: initial.startDate, dueDate: initial.dueDate, revision: initial.revision,
   })
@@ -50,11 +58,16 @@ export function IssueEditor({rules,item, roster, path, scope, close}: Props) {
     },
     onError: () => cache.invalidateQueries({queryKey:scope}),
   })
-  const parsed = issueFields.safeParse({...form,labels:[...new Set(labels.split(',').map(s=>s.trim()).filter(Boolean))]})
-  const changed = Object.entries(form).some(([k,v])=>initial[k as keyof WorkItem] !== v) || labels !== initial.labels?.join(', ')
+  const tickets=items.filter(t=>t.kind==='ticket' && t.id!==item.id)
+  const subscription=useMutation({
+    mutationFn:()=>api(path+'/items/'+item.id+'/subscription','PUT',{following:!following}),
+    onSuccess:()=>cache.invalidateQueries({queryKey:scope}),
+  })
+  const parsed = issueFields.safeParse({...form,labels})
+  const changed = Object.entries(form).some(([k,v])=>initial[k as keyof WorkItem] !== v) || JSON.stringify(labels)!==JSON.stringify(initial.labels??[])
   const stale = item.revision !== initial.revision
   function dismiss() {
-    if (save.isPending) return
+    if (uploading||save.isPending) return
     if (changed || composing) setDiscard(true)
     else close()
   }
@@ -66,23 +79,26 @@ export function IssueEditor({rules,item, roster, path, scope, close}: Props) {
       </SheetHeader>
       <form onSubmit={e=>{
         e.preventDefault()
-        if (!composing && parsed.success && !stale && !save.isPending && changed) save.mutate(parsed.data)
+        if (!uploading && !composing && parsed.success && !stale && !save.isPending && changed) save.mutate(parsed.data)
       }}>
-        <fieldset disabled={save.isPending} className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1.5">
+        <fieldset disabled={uploading||save.isPending} className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1.5">
           <div className="grid min-w-0 content-start gap-4">
           <label>Title<Input required maxLength={160} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
           {!form.description && <label>Start from a template<TaskSelect value="" onChange={e=>{
             const description=templates[e.target.value as keyof typeof templates]
             if(description) setForm({...form,description})
           }}><option value="">Blank description</option>{Object.keys(templates).map(name=><option key={name}>{name}</option>)}</TaskSelect></label>}
-          <label>Description<TaskTextarea className="min-h-40 lg:min-h-72" placeholder="Context, requirements and acceptance criteria" maxLength={2000}
-            value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label>
+          <IssueDescription path={path+'/items/'+item.id} enabled={images} busy={uploading} pending={setUploading}
+            value={form.description} change={description=>setForm(current=>({...current,description}))}/>
           </div>
           <div className="grid min-w-0 content-start gap-4 rounded-xl bg-muted/60 p-4 text-sm">
           <h3 className="font-semibold">Properties</h3>
+          {advanced && <Button type="button" variant="outline" size="sm" disabled={subscription.isPending}
+            onClick={()=>subscription.mutate()}>{following?'Unsubscribe':'Subscribe to comments'}</Button>}
+          {subscription.isError && <p role="alert">{subscription.error.message}</p>}
           <div className="grid grid-cols-2 gap-3">
             <label>Status<TaskSelect value={form.status} onChange={e=>setForm({...form,status:e.target.value as WorkItem['status']})}>
-              {taskStatuses.map(s=><option key={s} value={s}>{rules?.names[s]??statusLabels[s]}</option>)}
+              {(advanced?issueStatuses:taskStatuses).map(s=><option key={s} value={s}>{{...issueNames,...rules?.names}[s]}</option>)}
             </TaskSelect></label>
             <label>Priority<TaskSelect value={form.priority} onChange={e=>setForm({...form,priority:e.target.value as WorkItem['priority']})}>
               {taskPriorities.map(p=><option key={p} value={p}>{p}</option>)}
@@ -98,15 +114,21 @@ export function IssueEditor({rules,item, roster, path, scope, close}: Props) {
             <label>Start date<Input type="date" value={form.startDate??''} onChange={e=>setForm({...form,startDate:e.target.value||null})}/></label>
             <label>Due date<Input type="date" value={form.dueDate??''} onChange={e=>setForm({...form,dueDate:e.target.value||null})}/></label>
           </div>
-          {!!rules?.labels.length && <label>Add a workspace label
-            <TaskSelect value="" onChange={e=>{if(e.target.value)setLabels([labels,e.target.value].filter(Boolean).join(', '))}}>
-              <option value="">Choose a label…</option>
-              {[...new Set(rules.labels.map(l=>l.group))].map(group=><optgroup key={group} label={group}>
-                {rules.labels.filter(l=>l.group===group).map(l=><option key={l.name} disabled={labels.split(',').some(s=>s.trim()===l.name)}>{l.name}</option>)}
-              </optgroup>)}
-            </TaskSelect>
-          </label>}
-          <label>Labels (up to 8, comma separated)<Input value={labels} placeholder="Design, API, Release" onChange={e=>setLabels(e.target.value)}/></label>
+          {advanced && item.kind==='ticket' && <>
+            <label>Parent issue<TaskSelect value={form.parentId??''} onChange={e=>setForm({...form,parentId:e.target.value||null})}>
+              <option value="">No parent</option>
+              {tickets.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}
+            </TaskSelect></label>
+            <details><summary className="cursor-pointer">Blocked by · {form.blockers?.length??0}</summary>
+              <div className="max-h-44 overflow-auto">{tickets.map(t=><label className="grid-cols-[auto_1fr] py-1" key={t.id}>
+                <input type="checkbox" checked={form.blockers?.includes(t.id)??false} onChange={e=>setForm({...form,blockers:e.target.checked?
+                  [...form.blockers??[],t.id]:form.blockers?.filter(b=>b!==t.id)})}/>
+                {t.title} · {issueNames[t.status]}</label>)}</div>
+            </details>
+            {tickets.filter(t=>t.parentId===item.id||t.blockers?.includes(item.id)).map(t=>
+              <p key={t.id} className="wrap-anywhere">{t.parentId===item.id?'Child':'Blocks'} · {t.title} · {issueNames[t.status]}</p>)}
+          </>}
+          <LabelPicker catalog={rules?.labels} selected={labels} change={setLabels}/>
           </div>
           <div className="space-y-3 lg:col-span-2">
           {!parsed.success && <p role="alert">{parsed.error.issues[0].message}</p>}
@@ -136,7 +158,7 @@ export function IssueEditor({rules,item, roster, path, scope, close}: Props) {
           </div>
         </fieldset>
       </form>
-      <IssueThread path={path+'/items/'+initial.id+'/comments'} onDirty={setComposing}/>
+      <IssueThread roster={roster} path={path+'/items/'+initial.id+'/comments'} onDirty={setComposing}/>
     </SheetContent>
   </Sheet>
 }

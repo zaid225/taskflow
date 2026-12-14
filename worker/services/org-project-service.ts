@@ -1,3 +1,4 @@
+import { validRelations, extraStatus } from '../../shared/schemas/issue-workflow'
 import type { DocumentInput, WorkflowSettings } from '../../shared/schemas/workspace-tools'
 import type { WorkspaceSettings } from '../../shared/schemas/organizations'
 import type {orgProjectRepository} from '../repositories/org-project-repository'
@@ -97,8 +98,8 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       const items=await repo.items(id)
       const destination=items.find(i=>i.id===target && i.kind==='sprint')
       if(!destination || !items.some(i=>i.id===source && i.kind==='sprint')) throw missing()
-      const eligible=new Set(items.filter(i=>i.kind==='ticket' && i.sprint===source && i.status!=='done').map(i=>i.id))
-      if(destination.status==='done' || tickets.some(ticket=>!eligible.has(ticket))) throw stale()
+      const eligible=new Set(items.filter(i=>i.kind==='ticket' && i.sprint===source && i.status!=='done'&&i.status!=='cancelled').map(i=>i.id))
+      if(destination.status==='done'||destination.status==='cancelled' || tickets.some(ticket=>!eligible.has(ticket))) throw stale()
       const moved=await repo.rollover(id,source,target,tickets)
       if(moved.length!==tickets.length) throw stale()
     },
@@ -133,9 +134,20 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       if(!saved || saved.name!==p.name) throw conflict()
       return saved
     },
+    async checkItem(id:string,item:string){
+      await access(id)
+      if(!await repo.item(id,item)) throw missing()
+    },
+    async subscribe(id:string,item:string,following:boolean){
+      if(!repo.advanced) throw missing()
+      await repo.lock()
+      await access(id)
+      if(!await repo.item(id,item)) throw missing()
+      await repo.subscribe(actor,item,following)
+    },
     async details(id:string){
       await access(id)
-      return {rules:await repo.rules(),items:await repo.items(id),members:(await repo.members(id)).map(m=>m.id)}
+      return {advanced:repo.advanced,following:repo.advanced?(await repo.following(actor,id)).map(r=>r.item):[],rules:await repo.rules(),items:await repo.items(id),members:(await repo.members(id)).map(m=>m.id)}
     },
     async update(id:string,status:TaskStatus){await repo.lock();await access(id,true);await repo.update(id,status)},
     async membership(id:string,member:string,grant:boolean){
@@ -144,16 +156,30 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       if(grant) await repo.grant(id,member)
       else await repo.revoke(id,member)
     },
-    async add(id:string,item:Pick<WorkItem,'id'|'kind'|'title'>){
+    async add(id:string,item:Pick<WorkItem,'id'|'kind'|'title'> & {labels?:string[]}){
       await repo.lock();await access(id)
       if(!(await repo.add(id,item)).rows.length){
         const existing=(await repo.items(id)).find(row=>row.id===item.id)
         if(!existing||existing.kind!==item.kind||existing.title!==item.title) throw conflict()
-      } else if(item.kind==='ticket') await applyRule(id,item.id,item.title)
+        if(item.labels && JSON.stringify(existing.labels)!==JSON.stringify(item.labels)) throw conflict()
+        return
+      }
+      // INSERT grants cover only the core fields. Apply labels within this same transaction.
+      if(item.labels?.length && !(await repo.initializeLabels(id,item.id,item.labels)).length) throw missing()
+      if(item.kind==='ticket') await applyRule(id,item.id,item.title)
     },
     async updateItem(id: string, item: string, change: WorkChange) {
       await repo.lock()
       await access(id)
+      if(!repo.advanced && (extraStatus.safeParse(change.status).success || 'parentId' in change || 'blockers' in change))
+        throw new RequestError(409,'WORKFLOW_DISABLED','Advanced workflow is unavailable.')
+      if('parentId' in change || 'blockers' in change) {
+        const items=await repo.items(id)
+        const current=items.find(i=>i.id===item)
+        if(!current) throw missing()
+        if(!validRelations(items,{...current,...change}))
+          throw new RequestError(400,'INVALID_LINK','Choose tickets in this project without circular dependencies.')
+      }
       if ('assignee' in change && change.assignee && change.assignee !== 'owner' &&
           !(await repo.members(id)).some(m => m.id === change.assignee)) {
         throw new RequestError(400,'INVALID_ASSIGNEE','Choose a current project editor.')

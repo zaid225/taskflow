@@ -5,15 +5,15 @@ The comparison covers selected public product documentation. It does not cover e
 | Module and reference | TaskFlow implementation | Further work |
 | --- | --- | --- |
 | [My issues](https://linear.app/docs/my-issues) | My work lists assigned tickets from accessible projects. Search by title or project, include done, open the shared sheet. | Followed and created-by-me lists, focus ranking |
-| [Inbox](https://linear.app/docs/inbox) | Latest 50 comments by others across accessible work, private read receipts with local fallback, mark all read | Notification events, mentions, subscriptions, snoozing |
+| [Inbox](https://linear.app/docs/inbox) | Latest 50 comments by others across accessible work, private read receipts with local fallback, mark all read, snoozing, mentions and optional following | Durable notification events and delivery preferences |
 | [Triage](https://linear.app/docs/triage) | Open unassigned tickets with direct links for assignment | Dedicated intake state, accept, decline and routing rules |
 | [Projects](https://linear.app/docs/projects) | Project switching, editors, progress, owner report | Project leads, project updates and health history |
-| [Issues](https://linear.app/docs/creating-issues) | Properties, labels, comments, revisions, links, assignment | Team-specific workflows, issue identifiers and dependencies |
+| [Issues](https://linear.app/docs/creating-issues) | Properties, labels, comments, revisions, links, assignment, Markdown preview, display columns and optional nested tickets, prerequisites and extra stages | Team-specific workflow definitions and issue identifiers |
 | [Templates](https://linear.app/docs/issue-templates) | Empty issue descriptions accept four editable presets | Workspace-managed templates and required fields |
 | [Custom views](https://linear.app/docs/custom-views) | Local List and Board filters, sort choices and named views | Server-synced shared views and cross-device preferences |
 | [Initiatives](https://linear.app/docs/initiatives) and [updates](https://linear.app/docs/project-updates) | Roadmap lists accessible sprints and epics by date | Initiative hierarchy, recurring updates, interactive timelines |
 | [Teams](https://linear.app/docs/teams) | Organization owner and explicitly granted project editors | Independent teams, team policies and guests |
-| [GitHub](https://linear.app/docs/github) | Public issue snapshots and pull request browsing | Private GitHub App installation, branch association and verified event synchronization |
+| [GitHub](https://linear.app/docs/github) | Public issue snapshots and pull request browsing, optional private review polling | Private GitHub App installation, branch association and verified event synchronization |
 
 ## Suggested delivery order
 

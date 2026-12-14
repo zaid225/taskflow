@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import type { InboxEntry } from '../../../shared/schemas/project-work'
 import { useOrganizationApi } from './use-workspaces'
 
-export function DiscussionInbox({org,userId}:{org:string;userId:string}) {
+export function DiscussionInbox({self,org,userId}:{self?:string;org:string;userId:string}) {
+  const [feed,setFeed]=useState('All')
   const [selected,select]=useState<string>()
   const [onlyUnread,filter]=useState(false)
   const key='taskflow:inbox:v1:'+userId+':'+org
@@ -60,11 +61,14 @@ export function DiscussionInbox({org,userId}:{org:string;userId:string}) {
   if(query.isError) return <Button variant="outline" onClick={()=>void query.refetch()}>Retry discussions</Button>
   const unsynced=query.data.filter(entry=>!entry.read && read.includes(entry.id))
   const unread=query.data.filter(entry=>!entry.read && !read.includes(entry.id))
+  const visible=(onlyUnread?unread:query.data).filter(entry=>(until[entry.id]>now)===later &&
+    (feed==='All'||(feed==='Following'?entry.following:self&&entry.body.includes('@['+self+']'))))
   const current=query.data.find(entry=>entry.id===selected)
-  const visible=(onlyUnread?unread:query.data).filter(entry=>(until[entry.id]>now)===later)
   const deferred=query.data.filter(entry=>until[entry.id]>now).length
   return <section className="overflow-hidden rounded-xl border bg-card text-sm">
     <header className="flex flex-wrap items-center gap-2 border-b p-2">
+      {['All','Mentions','Following'].map(name=><Button size="sm" key={name} aria-pressed={feed===name}
+        variant={feed===name?'secondary':'ghost'} onClick={()=>{setFeed(name);select(undefined)}}>{name}</Button>)}
       <span className="mr-auto pl-2 text-muted-foreground">{unread.length} unread · {query.data.length} recent {query.data.length===1?'comment':'comments'}</span>
       <Button size="sm" variant={later?'secondary':'ghost'} aria-pressed={later} onClick={()=>{showLater(!later);filter(false);select(undefined)}}>Snoozed ({deferred})</Button>
       <Button size="sm" variant={onlyUnread?'secondary':'ghost'} aria-pressed={onlyUnread} onClick={()=>filter(!onlyUnread)}>Unread only</Button>

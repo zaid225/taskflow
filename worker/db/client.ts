@@ -17,6 +17,11 @@ export interface WorkerBindings {
   HYPERDRIVE?: Hyperdrive
   DATABASE_URL?: string
   COLLABORATION_ENABLED?: string
+  ISSUE_IMAGES_ENABLED?:string
+  ISSUE_WORKFLOW_ENABLED?:string
+  GITHUB_REVIEW_TOKEN?:string
+  GITHUB_REVIEW_PROJECT?:string
+  GITHUB_REVIEW_REPOSITORY?:string
   ORGANIZATIONS_ENABLED?: string
   APP_ENV?: string
   AI_PLANNING_ENABLED?: string

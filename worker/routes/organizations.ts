@@ -1,3 +1,7 @@
+import { z } from 'zod'
+import { imageLimit,imageStorage } from '../services/issue-assets'
+import { readReviews } from '../services/github-reviews'
+import { subscription } from '../../shared/schemas/issue-workflow'
 import { documentInput, markRead, workflowSettings } from '../../shared/schemas/workspace-tools'
 import { billingConsent } from '../../shared/schemas/billing'
 import { manageBilling } from '../services/billing'
@@ -26,7 +30,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
     await next()
   })
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: () => { throw new RequestError(413, 'BODY_TOO_LARGE', 'Request too large.') } })
-  app.use('*', (c, next) => limit(c.req.path.endsWith('/logo') ? logoBytes : c.req.path.endsWith('/documents') ? 53248 : c.req.path.endsWith('/rules') || c.req.path.includes('/items/') ? 16384 : 4096)(c, next))
+  app.use('*', (c, next) => limit(c.req.path.endsWith('/images') ? imageLimit : c.req.path.endsWith('/logo') ? logoBytes : c.req.path.endsWith('/documents') ? 53248 : c.req.path.endsWith('/rules') || c.req.path.includes('/items/') ? 16384 : 4096)(c, next))
   const id = (c: Context<ApiEnv>) => parse(orgIdSchema, c.req.param('org'))
   async function run<T>(c: Context<ApiEnv>, action: (service: ReturnType<typeof organizationService>) => Promise<T>) {
     const actor = c.get('userId')
@@ -44,7 +48,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
       try {
         return await withClerkTransaction(db,actor,async tx=>{
           await organizationService(organizationRepository(tx,actor),actor).authorize(org,true)
-          return work(billingRepository(tx,org,c.env.RAZORPAY_MODE??''))
+          return work(billingRepository(tx,org,c.env.RAZORPAY_MODE??'',c.env.ISSUE_WORKFLOW_ENABLED==='true'))
         })
       } finally {await close()}
     },action)
@@ -59,7 +63,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
     const org = id(c)
     const actor = c.get('userId')
     const {db,close} = connect(c.env)
-    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org), organizationRepository(tx,actor),actor,org))) }
+    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org,c.env.ISSUE_WORKFLOW_ENABLED==='true'), organizationRepository(tx,actor),actor,org))) }
     finally { await close() }
   }
   const pid = (c:Context<ApiEnv>)=>parse(orgIdSchema,c.req.param('project'))
@@ -122,7 +126,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
     const input=parse(newProject,await readJson(c))
     return c.json({data:await projects(c,s=>s.create(input))},201)
   })
-  app.get(path,async c=>c.json({data:await projects(c,s=>s.details(pid(c)))}))
+  app.get(path,async c=>c.json({data:{...await projects(c,s=>s.details(pid(c))),images:c.env.ISSUE_IMAGES_ENABLED==='true',reviews:c.env.GITHUB_REVIEW_PROJECT===pid(c)&&!!c.env.GITHUB_REVIEW_TOKEN}}))
   app.get(path + '/planning', async c => c.json({ data: await projects(c, s => s.planning(pid(c))) }))
   app.put(path + '/repository', async c => {
     const { repository } = parse(connectRepo, await readJson(c))
@@ -154,6 +158,37 @@ export function organizationRoutes(connect: typeof openDatabase) {
   app.post(path+'/items',async c=>{
     const input=parse(newWork,await readJson(c))
     await projects(c,s=>s.add(pid(c),input));return c.body(null,204)
+  })
+  app.put(path+'/items/:item/subscription',async c=>{
+    const item=parse(orgIdSchema,c.req.param('item'))
+    const {following}=parse(subscription,await readJson(c))
+    await projects(c,s=>s.subscribe(pid(c),item,following))
+    return c.body(null,204)
+  })
+  app.get(path+'/reviews',async c=>{
+    const project=pid(c)
+    const number=parse(z.coerce.number().int().positive().optional(),c.req.query('pull'))
+    await projects(c,s=>s.authorize(project,false))
+    const data=await readReviews(c.env,project,number)
+    await projects(c,s=>s.authorize(project,false))
+    c.header('Cache-Control','private, no-store')
+    return c.json({data})
+  })
+  const images=path+'/items/:item/images'
+  app.post(images,async c=>{
+    const item=parse(orgIdSchema,c.req.param('item'))
+    await projects(c,s=>s.checkItem(pid(c),item))
+    const image=crypto.randomUUID()
+    await imageStorage(c.env,id(c),pid(c),item)(image,await c.req.arrayBuffer())
+    return c.json({data:{image}},201)
+  })
+  app.get(images+'/:image',async c=>{
+    const item=parse(orgIdSchema,c.req.param('item'))
+    const image=parse(orgIdSchema,c.req.param('image'))
+    await projects(c,s=>s.checkItem(pid(c),item))
+    const bytes=await imageStorage(c.env,id(c),pid(c),item)(image)
+    await projects(c,s=>s.checkItem(pid(c),item))
+    return new Response(bytes,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
   })
   const thread = path+'/items/:item/comments'
   app.get(thread,async c=>{

@@ -6,7 +6,7 @@ import { TaskTextarea } from '@/features/tasks/components/task-fields'
 import type { CommentInput, IssueComment } from '../../../shared/schemas/project-work'
 import { useOrganizationApi } from './use-workspaces'
 
-export function IssueThread({path, onDirty}:{path:string; onDirty:(dirty:boolean)=>void}) {
+export function IssueThread({roster,path, onDirty}:{roster:Map<string,string>;path:string; onDirty:(dirty:boolean)=>void}) {
   const {userId} = useAuth()
   const api = useOrganizationApi()
   const cache = useQueryClient()
@@ -40,7 +40,10 @@ export function IssueThread({path, onDirty}:{path:string; onDirty:(dirty:boolean
         <strong className="wrap-anywhere">{row.author===userId?'You':row.author}</strong>
         <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
       </header>
-      <p className="whitespace-pre-wrap wrap-anywhere">{row.body}</p>
+      <p className="whitespace-pre-wrap wrap-anywhere">{row.body.split(/(@\[(?:owner|[a-f0-9-]{36})\])/g).map((text,i)=>{
+        const name=roster.get(text.slice(2,-1))
+        return i%2===1&&name?<strong className="text-primary" key={i}>@{name}</strong>:text
+      })}</p>
       {!row.parent && <Button size="sm" variant="ghost" disabled={send.isPending} onClick={()=>{
         setParent(row.id)
         setId(crypto.randomUUID())
@@ -63,7 +66,18 @@ export function IssueThread({path, onDirty}:{path:string; onDirty:(dirty:boolean
         <Button type="button" disabled={send.isPending} variant="ghost" onClick={()=>{setParent(null);setId(crypto.randomUUID())}}>Cancel reply</Button>
       </div>}
       <label htmlFor="issue-message">{parent?'Reply':'Comment'}</label>
-      <TaskTextarea id="issue-message" placeholder="Share an update or ask a question…" value={body} maxLength={1500}
+      <select aria-label="Mention a project member" className="control-focus w-fit max-w-full rounded-md border bg-background p-2 text-sm"
+        disabled={send.isPending} value="" onChange={e=>{
+          if(!e.target.value)return
+          setBody(body+'@['+e.target.value+'] ')
+          setId(crypto.randomUUID())
+          onDirty(true)
+          document.getElementById('issue-message')?.focus()
+        }}>
+        <option value="">@ Mention a member</option>
+        {[...roster].map(([member,name])=><option key={member} value={member} disabled={body.length+member.length+4>1500}>{name}</option>)}
+      </select>
+      <TaskTextarea id="issue-message"  placeholder="Share an update or ask a question…" value={body} maxLength={1500}
         disabled={send.isPending} onChange={e=>{setBody(e.target.value);onDirty(!!e.target.value);setId(crypto.randomUUID())}}/>
       <Button disabled={!body.trim() || send.isPending}>{send.isPending?'Posting…':parent?'Post reply':'Post comment'}</Button>
       {send.isError && <p role="alert">{send.error.message}</p>}

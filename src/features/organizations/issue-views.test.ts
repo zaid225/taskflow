@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import type { WorkItem } from '../../../shared/schemas/project-work'
 import { branchName, reference, similarItem, workload } from './issue-tools'
 import { invoiceCsv } from './invoice-export'
-import { defaults, visibleItems, readViews, decodeView, viewLink } from './issue-views'
+import { issueTree, defaults, visibleItems, readViews, decodeView, viewLink } from './issue-views'
 
 it('combines labels, assignment and priority and sorts undated work last',()=>{
   const base:WorkItem = {id:crypto.randomUUID(),title:'Research',kind:'ticket',status:'todo',priority:'high',
@@ -72,4 +72,17 @@ it('rejects unknown fields, unsupported layouts and invalid query strings',()=>{
   const view={version:1,filters:defaults,board:true,grouped:false}
   for(const input of ['{','a'.repeat(1501),JSON.stringify({...view,role:'owner'}),JSON.stringify({...view,version:2})])
     expect(decodeView(input)).toBeNull()
+})
+
+it('filters labels exactly regardless of case and restores views saved before label filters',()=>{
+  const item:WorkItem={id:crypto.randomUUID(),title:'Bug report',kind:'ticket',status:'todo',priority:'high',
+    assignee:null,startDate:null,dueDate:null,description:'',labels:['BUG'],revision:1,points:null}
+  expect(visibleItems([item,{...item,labels:['Debug']}],{...defaults,label:'Bug'})).toEqual([item])
+  expect(decodeView(JSON.stringify({version:1,filters:{...defaults,label:undefined},board:false,grouped:true}))?.filters.label).toBe('')
+})
+
+it('nests visible children in sort order and keeps matches when the parent is filtered out',()=>{
+  const rows=[{id:'c',parentId:'b'},{id:'b',parentId:'a'},{id:'d',parentId:'a'},{id:'a'}]
+  expect(issueTree(rows).map(r=>[r.item.id,r.depth])).toEqual([['a',0],['b',1],['c',2],['d',1]])
+  expect(issueTree(rows.slice(0,3)).map(r=>r.depth)).toEqual([0,1,0])
 })

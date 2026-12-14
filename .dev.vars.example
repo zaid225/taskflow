@@ -25,3 +25,12 @@ SUPABASE_BUCKET_REGION=
 SUPABASE_STORAGE_ACCESS_KEY_ID=
 SUPABASE_URL=
 SUPABASE_STORAGE_SECRET_KEY=
+
+# Enable only after migration 0012 in the target environment.
+ISSUE_WORKFLOW_ENABLED=false
+# Requires private taskflow-issue-images bucket and Worker S3 credentials.
+ISSUE_IMAGES_ENABLED=false
+# Project UUID and fixed GitHub owner/repo. Use read-only pull request access.
+GITHUB_REVIEW_PROJECT=
+GITHUB_REVIEW_REPOSITORY=
+GITHUB_REVIEW_TOKEN=

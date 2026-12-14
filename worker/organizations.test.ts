@@ -21,7 +21,7 @@ const app = createApp({
   },
 })
 function request(actor: string, path: string, method = 'GET', body?: unknown, enabled = true) {
-  return app.request('/api/v1/organizations' + path, { method, headers: { 'test-user': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { ORGANIZATIONS_ENABLED: String(enabled) })
+  return app.request('/api/v1/organizations' + path, { method, headers: { 'test-user': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { ISSUE_WORKFLOW_ENABLED:'true', ORGANIZATIONS_ENABLED: String(enabled) })
 }
 async function payload<T>(res: Response): Promise<T> {
   expect(res.ok).toBe(true)
@@ -39,6 +39,7 @@ beforeAll(async () => {
   await pg.exec(await readFile(new URL('../drizzle/0009_issue_discussion.sql', import.meta.url),'utf8'))
   await pg.exec(await readFile(new URL('../drizzle/0010_annual_billing.sql', import.meta.url),'utf8'))
   await pg.exec(await readFile(new URL('../drizzle/0011_workspace_tools.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0012_issue_workflow.sql', import.meta.url),'utf8'))
   await pg.exec('set role taskflow_runtime')
 }, 30000)
 afterAll(() => pg.close())
@@ -115,7 +116,7 @@ it('provisions one default project, scopes project switching and persists colore
   expect((await request('manager',selected+'/members','PUT',{member:people[0].id,grant:true})).status).toBe(204)
   for(const kind of ['ticket','sprint','epic']){
     const id=crypto.randomUUID()
-    expect((await request('editor',selected+'/items','POST',{id,kind,title:'Release work'})).status).toBe(204)
+    expect((await request('editor',selected+'/items','POST',{id,kind,title:'Release work',labels:['Feature']})).status).toBe(204)
     expect((await request('manager',path+'/'+org+'/items/'+id,'PATCH',{status:'done'})).status).toBe(404)
     expect((await request('editor',selected+'/items/'+id,'PATCH',{status:'done'})).status).toBe(204)
   }
@@ -127,6 +128,7 @@ it('provisions one default project, scopes project switching and persists colore
     expect((await request('editor',base+'/logo','DELETE')).status).toBe(403)
   }
   const view=await payload<{items:{status:string}[]}>(await request('editor',selected))
+  expect(view.items).toMatchObject(Array.from({length:3},()=>({labels:['Feature']})))
   expect(view.items.map(i=>i.status)).toEqual(['done','done','done'])
   expect((await request('editor',selected,'PATCH',{status:'done'})).status).toBe(403)
   await request('manager','/'+org+'/members/'+people[0].id,'DELETE')
@@ -408,4 +410,58 @@ it('only applies priority automation on new matching tickets and guards rule rev
     expect((await request('planner',base+'/items','POST',{title,kind:'ticket',id:crypto.randomUUID()})).ok).toBe(true)
   }
   expect(await payload(await request('planner',base))).toMatchObject({items:[{priority:'high'},{priority:'medium'}]})
+})
+
+it('checks workflow links, stages, retries and private subscriptions within project access',async()=>{
+  const org=crypto.randomUUID()
+  const path='/'+org+'/projects/'+org
+  await request('planner','','POST',{id:org,name:'Workflow team'})
+  const ids=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()]
+  for(const id of ids) expect((await request('planner',path+'/items','POST',{id,kind:'ticket',title:'Issue '+id})).status).toBe(204)
+  const item=(i:number)=>path+'/items/'+ids[i]
+  const update=(i:number,parentId:string|null,blockers:string[])=>request('planner',item(i),'PATCH',{
+    revision:1,status:'in_review',priority:'medium',description:'',title:'Linked ticket',labels:[],assignee:null,
+    startDate:null,dueDate:null,points:null,parentId,blockers,
+  })
+  const other=crypto.randomUUID()
+  const foreign=crypto.randomUUID()
+  expect((await request('planner','/'+org+'/projects','POST',{id:other,name:'Second'})).status).toBe(201)
+  expect((await request('planner','/'+org+'/projects/'+other+'/items','POST',{id:foreign,kind:'ticket',title:'Foreign ticket'})).status).toBe(204)
+  expect((await update(1,foreign,[])).status).toBe(400)
+  expect((await update(1,null,[foreign])).status).toBe(400)
+  expect((await update(1,ids[0],[ids[2]])).status).toBe(204)
+  expect((await update(0,ids[1],[])).status).toBe(400)
+  expect((await update(2,null,[ids[0]])).status).toBe(400)
+  expect((await update(2,null,[crypto.randomUUID()])).status).toBe(400)
+  expect((await request('planner',item(0),'PATCH',{status:'cancelled',revision:1})).status).toBe(204)
+  expect((await request('planner',item(2),'PATCH',{status:'backlog',revision:1})).status).toBe(204)
+  const subscribe=item(1)+'/subscription'
+  expect((await request('',subscribe,'PUT',{following:true})).status).toBe(401)
+  expect((await request('other',subscribe,'PUT',{following:true})).status).toBe(404)
+  for(let i=0;i<2;i++)expect((await request('planner',subscribe,'PUT',{following:true})).status).toBe(204)
+  const view=await payload<{items:{status:string}[];following:string[]}>(await request('planner',path))
+  expect(view.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({parentId:ids[0],blockers:[ids[2]],status:'in_review'}),
+    expect.objectContaining({status:'backlog'}),expect.objectContaining({status:'cancelled'}),
+  ]))
+  expect(view.following).toEqual([ids[1]])
+  await request('planner',subscribe,'PUT',{following:false})
+  expect(await payload(await request('planner',path))).toMatchObject({following:[]})
+  expect((await request('other',path+'/reviews')).status).toBe(404)
+  expect((await request('other',item(0)+'/images/'+crypto.randomUUID())).status).toBe(404)
+})
+
+it('keeps basic issue editing available with workflow disabled and rejects advanced changes',async()=>{
+  const org=crypto.randomUUID()
+  const item=crypto.randomUUID()
+  const path='/api/v1/organizations/'+org+'/projects/'+org
+  await request('planner','','POST',{id:org,name:'Basic workflow'})
+  function basic(route:string,method='GET',body?:unknown){
+    return app.request(path+route,{method,headers:{'test-user':'planner','Content-Type':'application/json'},
+      body:JSON.stringify(body)},{ORGANIZATIONS_ENABLED:'true'})
+  }
+  expect((await basic('/items','POST',{id:item,kind:'ticket',title:'Basic issue'})).status).toBe(204)
+  expect((await basic('/items/'+item,'PATCH',{status:'in_review',revision:1})).status).toBe(409)
+  expect((await basic('/items/'+item,'PATCH',{status:'done',revision:1})).status).toBe(204)
+  expect(await payload(await basic(''))).toMatchObject({advanced:false,following:[],items:[{status:'done'}]})
 })

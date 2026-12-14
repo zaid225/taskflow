@@ -2,7 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { TaskTransaction } from '../db/authenticated-transaction'
 import { organizationBilling as billing, orgProjects, projectWork } from '../db/schema'
 
-export function billingRepository(tx:TaskTransaction, orgId:string, mode:string) {
+export function billingRepository(tx:TaskTransaction, orgId:string, mode:string, advanced=false) {
   const scope = and(eq(billing.orgId,orgId),eq(billing.mode,mode))
   return {
     read: async () => (await tx.select().from(billing).where(scope))[0],
@@ -24,7 +24,8 @@ export function billingRepository(tx:TaskTransaction, orgId:string, mode:string)
       completed:sql<number>`count(*) filter(where ${projectWork.status}='done')::int`,
       openPoints:sql<number>`coalesce(sum(${projectWork.points}) filter(where ${projectWork.status}<>'done'),0)::int`,
       unassigned:sql<number>`count(*) filter(where ${projectWork.assignee} is null and ${projectWork.status}<>'done')::int`,
-    }).from(orgProjects).leftJoin(projectWork,and(eq(projectWork.projectId,orgProjects.id),eq(projectWork.kind,'ticket')))
+    }).from(orgProjects).leftJoin(projectWork,and(eq(projectWork.projectId,orgProjects.id),eq(projectWork.kind,'ticket'),
+      advanced?sql`${projectWork.stage} is distinct from 'cancelled'`:undefined))
       .where(eq(orgProjects.orgId,orgId)).groupBy(orgProjects.id).orderBy(orgProjects.name),
   }
 }

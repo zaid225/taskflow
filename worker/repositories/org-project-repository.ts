@@ -1,3 +1,5 @@
+import {storedStatus} from '../../shared/schemas/issue-workflow'
+import {issueSubscriptions as watches} from '../db/schema'
 import { workflowSettings, defaultSettings, type DocumentInput, type WorkflowSettings } from '../../shared/schemas/workspace-tools'
 import type { WorkspaceSettings } from '../../shared/schemas/organizations'
 import {and,eq,inArray,sql,getTableColumns,desc,ne} from 'drizzle-orm'
@@ -6,11 +8,21 @@ import {orgProjects, projectEditors, projectWork, projectRepos, ticketPlans, iss
 import type {OrgProject,WorkItem,WorkChange,CommentInput} from '../../shared/schemas/project-work'
 import type {TaskStatus} from '../../shared/schemas/tasks'
 
-export function orgProjectRepository(tx:TaskTransaction,org:string) {
+export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=false) {
+  const {stage,parentId,blockers,...core}=getTableColumns(projectWork)
+  const workflow=advanced?{stage,parentId,blockers}:{
+    stage:sql<null>`null`,parentId:sql<null>`null`,blockers:sql<string[]>`array[]::uuid[]`.mapWith(blockers),
+  }
   const fields={id:orgProjects.id,name:orgProjects.name,status:orgProjects.status}
   const scope=eq(orgProjects.orgId,org)
   const project=(id:string)=>and(scope,eq(orgProjects.id,id))
   return {
+    advanced,
+    following:(actor:string,id:string)=>tx.select({item:watches.item}).from(watches)
+      .innerJoin(projectWork,eq(watches.item,projectWork.id)).where(and(eq(watches.actor,actor),eq(projectWork.projectId,id))),
+    subscribe:(actor:string,item:string,following:boolean)=>following
+      ? tx.insert(watches).values({actor,item}).onConflictDoNothing()
+      : tx.delete(watches).where(and(eq(watches.actor,actor),eq(watches.item,item))),
     documents:()=>tx.select({id:docs.id,title:docs.title,revision:docs.revision,updatedAt:docs.updatedAt})
       .from(docs).where(eq(docs.org,org)).orderBy(desc(docs.updatedAt)),
     document:async(id:string)=>(await tx.select().from(docs).where(and(eq(docs.org,org),eq(docs.id,id))))[0],
@@ -33,6 +45,8 @@ export function orgProjectRepository(tx:TaskTransaction,org:string) {
       .onConflictDoUpdate({target:workspaceRules.org,set:{config}}),
     markRead:(actor:string,ids:string[])=>tx.insert(inboxReceipts)
       .values(ids.map(comment=>({actor,comment}))).onConflictDoNothing(),
+    initializeLabels:(project:string,id:string,labels:string[])=>tx.update(projectWork).set({labels})
+      .where(and(eq(projectWork.projectId,project),eq(projectWork.id,id))).returning({id:projectWork.id}),
     prioritize:(projectId:string,id:string,priority:WorkItem['priority'])=>tx.update(projectWork)
       .set({priority}).where(and(eq(projectWork.id,id),eq(projectWork.projectId,projectId))),
     item: async (projectId:string, id:string) => (await tx.select({id:projectWork.id}).from(projectWork)
@@ -69,6 +83,7 @@ export function orgProjectRepository(tx:TaskTransaction,org:string) {
     find:async(id:string)=>(await tx.select(fields).from(orgProjects).where(project(id)))[0],
     create:(p:Pick<OrgProject,'id'|'name'>)=>tx.execute(sql`insert into ${orgProjects}(id,org_id,name) values(${p.id},${org},${p.name}) on conflict do nothing`),
     inbox: (actor:string) => tx.select({
+      following:advanced?sql<boolean>`exists(select 1 from ${watches} where ${watches.item}=${issueComments.itemId} and ${watches.actor}=${actor})`:sql<boolean>`false`,
       read:sql<boolean>`exists(select 1 from ${inboxReceipts} where ${inboxReceipts.comment}=${issueComments.id} and ${inboxReceipts.actor}=${actor})`,
       id:issueComments.id,body:issueComments.body,createdAt:issueComments.createdAt,
       itemId:projectWork.id,title:projectWork.title,projectId:orgProjects.id,project:orgProjects.name,
@@ -77,21 +92,23 @@ export function orgProjectRepository(tx:TaskTransaction,org:string) {
       .where(and(scope,ne(issueComments.author,actor)))
       .orderBy(desc(issueComments.createdAt),desc(issueComments.id)).limit(50),
     overview: () => tx.select({
-      id:projectWork.id,title:projectWork.title,status:projectWork.status,priority:projectWork.priority,
+      ...workflow,id:projectWork.id,title:projectWork.title,status:projectWork.status,priority:projectWork.priority,
       assignee:projectWork.assignee,dueDate:projectWork.dueDate,startDate:projectWork.startDate,kind:projectWork.kind,
       project:orgProjects.name,projectId:orgProjects.id,labels:projectWork.labels,
     }).from(projectWork).innerJoin(orgProjects,eq(projectWork.projectId,orgProjects.id))
-      .where(scope).orderBy(projectWork.dueDate,projectWork.title),
-    items: (id:string) => tx.select({...getTableColumns(projectWork),sprint:ticketPlans.sprint,epic:ticketPlans.epic})
+      .where(scope).orderBy(projectWork.dueDate,projectWork.title).then(rows=>rows.map(({stage,...row})=>({...row,status:stage??row.status}))),
+    items: (id:string) => tx.select({...core,...workflow,sprint:ticketPlans.sprint,epic:ticketPlans.epic})
       .from(projectWork).leftJoin(ticketPlans,and(eq(ticketPlans.ticket,projectWork.id),eq(ticketPlans.projectId,projectWork.projectId)))
-      .where(eq(projectWork.projectId,id)).orderBy(projectWork.title,projectWork.id),
+      .where(eq(projectWork.projectId,id)).orderBy(projectWork.title,projectWork.id).then(rows=>rows.map(({stage,...row})=>({...row,status:stage??row.status}))),
     members:(id:string)=>tx.select({id:projectEditors.memberId}).from(projectEditors).where(eq(projectEditors.projectId,id)),
     grant:(id:string,member:string)=>tx.insert(projectEditors).values({projectId:id,memberId:member}).onConflictDoNothing(),
     revoke:(id:string,member:string)=>tx.delete(projectEditors).where(and(eq(projectEditors.projectId,id),eq(projectEditors.memberId,member))),
     add:(id:string,item:Pick<WorkItem,'id'|'kind'|'title'>)=>tx.execute(sql`insert into ${projectWork}(id,project_id,kind,title) values(${item.id},${id},${item.kind},${item.title}) on conflict do nothing returning id`),
     update:(id:string,status:TaskStatus)=>tx.update(orgProjects).set({status}).where(project(id)),
     updateItem: (id: string, item: string, change: WorkChange) => {
-      const { revision, ...values } = change
+      const { revision,status, ...rest } = change
+      const mapped=storedStatus(status)
+      const values={...rest,status:mapped.status,...(advanced?{stage:mapped.stage}:{})}
       return tx.update(projectWork).set({...values, revision:sql`${projectWork.revision}+1`}).where(and(
         eq(projectWork.projectId,id), eq(projectWork.id,item),
         revision === undefined ? undefined : eq(projectWork.revision,revision),

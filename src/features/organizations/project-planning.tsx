@@ -126,8 +126,8 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
         {parent && group==='sprint' && <SprintCapacity storageKey={preferenceKey+':'+parent.id}
           points={rows.reduce((sum,row)=>sum+(row.points??0),0)} unestimated={rows.filter(row=>row.points==null).length}/>}
         {parent && group==='sprint' && rows.length>done && <SprintMove
-          source={parent.id} rows={rows.filter(row=>row.status!=='done')}
-          targets={parents.filter(p=>p.id!==parent.id && p.status!=='done')} update={update}/>}
+          source={parent.id} rows={rows.filter(row=>row.status!=='done'&&row.status!=='cancelled')}
+          targets={parents.filter(p=>p.id!==parent.id && p.status!=='done'&&p.status!=='cancelled')} update={update}/>}
         {!rows.length && <p className="p-4 text-sm text-muted-foreground">No tickets here yet.</p>}
         {rows.map(t=>{
           const link = links.get(t.id)

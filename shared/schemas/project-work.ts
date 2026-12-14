@@ -1,30 +1,33 @@
+import { issueStatuses, links } from './issue-workflow'
 import { z } from 'zod'
 import { taskPriorities, taskStatuses, type TaskStatus } from './tasks'
 
 export const workKinds = ['ticket', 'sprint', 'epic'] as const
 export const newProject = z.strictObject({id: z.uuid(), name: z.string().trim().min(2).max(100)})
-export const newWork = z.strictObject({id: z.uuid(), kind: z.enum(workKinds), title: z.string().trim().min(3).max(160)})
+const issueLabels = z.array(z.string().trim().min(1).max(32).regex(/^[^,]+$/)).max(8)
+export const newWork = z.strictObject({labels:issueLabels.optional(), id: z.uuid(), kind: z.enum(workKinds), title: z.string().trim().min(3).max(160)})
 export const statusChange = z.strictObject({status: z.enum(taskStatuses)})
 export const projectAccess = z.strictObject({member: z.uuid(), grant: z.boolean()})
 export interface OrgProject {id: string; name: string; status: TaskStatus}
 export const issueFields = z.strictObject({
   title: newWork.shape.title,
-  status: z.enum(taskStatuses),
+  ...links,
+  status: z.enum(issueStatuses),
   description: z.string().trim().max(2000),
   priority: z.enum(taskPriorities),
   assignee: z.union([z.literal('owner'), z.uuid()]).nullable(),
   startDate: z.iso.date().nullable(),
   dueDate: z.iso.date().nullable(),
   points: z.int().min(0).max(100).nullable(),
-  labels: z.array(z.string().trim().min(1).max(32).regex(/^[^,]+$/)).max(8),
+  labels: issueLabels,
   revision: z.int().positive(),
 }).refine(v => !v.startDate || !v.dueDate || v.startDate <= v.dueDate, {
   message: 'Due date must be on or after the start date.', path: ['dueDate'],
 })
-export const workChange = z.union([issueFields, statusChange.extend({ revision: z.int().positive().optional() })])
+export const workChange = z.union([issueFields, statusChange.extend({ status:z.enum(issueStatuses), revision: z.int().positive().optional() })])
 export type WorkChange = z.infer<typeof workChange>
 export type WorkItem = z.infer<typeof newWork> & z.infer<typeof issueFields> & { sprint?:string|null; epic?:string|null }
-export interface ProjectContents {rules?:import('./workspace-tools').WorkflowSettings; items: WorkItem[]; members: string[]}
+export interface ProjectContents {images?:boolean; reviews?:boolean;advanced?:boolean; following?:string[];rules?:import('./workspace-tools').WorkflowSettings; items: WorkItem[]; members: string[]}
 
 export const repositoryName = z.string().max(140).regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$/)
 export const connectRepo = z.strictObject({ repository: repositoryName.nullable() })
@@ -41,7 +44,7 @@ export const commentInput = z.strictObject({
 export type CommentInput = z.infer<typeof commentInput>
 export type IssueComment = CommentInput & { author:string; createdAt:string }
 export type WorkspaceIssue = Pick<WorkItem,'id'|'title'|'status'|'priority'|'dueDate'|'startDate'|'kind'|'assignee'|'labels'> & {project:string; projectId:string}
-export type InboxEntry = Pick<IssueComment,'id'|'body'|'createdAt'> & {read:boolean;projectId:string;project:string;itemId:string;title:string}
+export type InboxEntry = Pick<IssueComment,'id'|'body'|'createdAt'> & {following?:boolean;read:boolean;projectId:string;project:string;itemId:string;title:string}
 
 export const rollover = z.strictObject({
   source:z.uuid(),

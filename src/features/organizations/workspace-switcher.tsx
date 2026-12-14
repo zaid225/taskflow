@@ -30,7 +30,7 @@ export function WorkspaceSwitcher({ close }: { close: () => void }) {
     return '/organizations/' + id + (last ? '?project=' + encodeURIComponent(last) : '')
   }
   if (isMobile && !openMobile) return null
-  return <SidebarMenu data-workspace-ready={!!current}>
+  return <SidebarMenu className="gap-0.5 md:[&_[data-sidebar=menu-button]]:h-7 md:[&_[data-sidebar=menu-button]]:text-[13px]" data-workspace-ready={!!current}>
     <SidebarMenuItem>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

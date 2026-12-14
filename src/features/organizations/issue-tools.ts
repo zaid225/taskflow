@@ -14,7 +14,7 @@ export function similarItem(items:WorkItem[],kind:WorkItem['kind'],title:string)
 }
 
 export function workload(rows:WorkItem[]) {
-  const remaining=rows.filter(row=>row.status!=='done')
+  const remaining=rows.filter(row=>row.status!=='done'&&row.status!=='cancelled')
   return {
     points:remaining.reduce((sum,row)=>sum+(row.points??0),0),
     unestimated:remaining.filter(row=>row.points==null).length,

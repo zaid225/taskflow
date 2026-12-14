@@ -1,3 +1,5 @@
+import { GithubReviews } from './github-reviews'
+import { LabelPicker } from './label-picker'
 import { similarItem } from './issue-tools'
 import { SettingsPanel, WorkspaceLogo } from './workspace-settings'
 import { Backlog, RepositoryPanel } from './project-planning'
@@ -101,6 +103,7 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
   const [params, setParams] = useSearchParams()
   const [layout] = useState(()=>decodeView(params.get('layout')))
   const [view, setView] = useState(layout?.board?'Board':'List')
+  const [labels,setLabels]=useState<string[]>([])
   const [creatingIssue, setCreatingIssue] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const workView = ['List','Board','Backlog'].includes(view)
@@ -181,7 +184,8 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
       onKeyDown={e=>{if(e.key==='Escape') closeComposer()}} onSubmit={e => {
       e.preventDefault()
       save.mutate(async () => {
-        await api(path + '/items', 'POST', { id, kind, title })
+        await api(path + '/items', 'POST', { id, kind, title, ...(labels.length?{labels}:{}) })
+        setLabels([])
         toast.success(kind[0].toUpperCase()+kind.slice(1)+' created')
         setKind('ticket')
         setTitle('')
@@ -195,8 +199,14 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
       }}>{workKinds.map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}</TaskSelect></label>
       <label className="grid min-w-40 flex-1 gap-1 text-sm">Title<Input autoFocus required className="h-10" value={title} maxLength={160} placeholder={'New ' + kind + ' title'} onChange={e => { setTitle(e.target.value); setId(crypto.randomUUID()) }} /></label>
       <Button className="h-10" disabled={title.trim().length < 3}><Plus />Add {kind}</Button>
+      <details className="w-full">
+        <summary className="control-focus cursor-pointer rounded text-sm font-medium">Labels · {labels.length ? labels.join(', '):'Add labels'}</summary>
+        <div className="mt-2 max-w-sm"><LabelPicker catalog={details.data.rules?.labels} selected={labels}
+          change={next=>{setLabels(next);setId(crypto.randomUUID())}}/></div>
+      </details>
       {similar && <p role="status" className="w-full text-sm">A {kind} with this title already exists. <button type="button" className="control-focus text-primary underline" onClick={()=>open(similar)}>Review existing {kind}</button></p>}
     </form>}
+    {view==='GitHub' && details.data.reviews && <GithubReviews path={path}/>}
     {planning && plan.isPending && <p role="status">Loading project plan…</p>}
     {planning && plan.isError && <Button variant="outline" onClick={() => void plan.refetch()}>Planning unavailable · Retry</Button>}
     {planning && plan.isSuccess && (() => {
@@ -206,14 +216,15 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
     })()}
     {view !== 'Settings' && view !== 'MCP' && !planning && !items.length && <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Select New issue to add a ticket, sprint or epic.</p>}
     {params.has('layout') && !layout && <p role="alert">Invalid shared view. Showing the standard project list.</p>}
-    {!!items.length && (view === 'List' || view === 'Board') && <IssueBrowser initial={layout} project={project.id} names={details.data.rules?.names}
+    {!!items.length && (view === 'List' || view === 'Board') && <IssueBrowser advanced={details.data.advanced} initial={layout} project={project.id} catalog={details.data.rules?.labels} names={details.data.rules?.names} colors={details.data.rules?.colors}
       self={owner?'owner':directory.people.find(m=>m.userId===userId)?.id}
       items={items} board={view==='Board'} busy={save.isPending} roster={roster} open={open}
       storageKey={['project-views','v1',userId,directory.id,project.id].join(':')}
       switchView={board=>setView(board?'Board':'List')}
       move={(item,status)=>save.mutate(()=>api(path+'/items/'+item.id,'PATCH',{status,revision:item.revision}))}
     />}
-    {active && <IssueEditor rules={details.data.rules} key={active.id} item={active} path={path} scope={scope} roster={roster} close={()=>open()}/>}
+    {active && <IssueEditor images={!!details.data.images} items={items} advanced={details.data.advanced} following={details.data.following?.includes(active.id)}
+      rules={details.data.rules} key={active.id} item={active} path={path} scope={scope} roster={roster} close={()=>open()}/>}
     {!active && params.has('issue') && <p role="alert">Item unavailable in this project. <Button variant="ghost" onClick={()=>open()}>Dismiss</Button></p>}
     {save.isError && <p role="alert">{save.error.message}</p>}
   </fieldset>

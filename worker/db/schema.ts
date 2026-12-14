@@ -138,6 +138,9 @@ export const projectEditors = pgTable('organization_project_editors', {
 export const projectWork = pgTable('organization_work_items', {
   id: uuid('id').primaryKey(),
   projectId: uuid('project_id').notNull().references(() => orgProjects.id, { onDelete: 'cascade' }),
+  stage:varchar('stage',{length:16}).$type<'backlog'|'in_review'|'cancelled'>(),
+  parentId:uuid('parent_id'),
+  blockers:uuid('blockers').array().notNull().default(sql`'{}'`),
   kind: varchar('kind',{length:10}).$type<'ticket' | 'sprint' | 'epic'>().notNull(),
   title: varchar('title',{length:160}).notNull(),
   description: varchar('description',{length:2000}).default('').notNull(),
@@ -150,6 +153,9 @@ export const projectWork = pgTable('organization_work_items', {
   revision: integer('revision').default(1).notNull(),
   status: taskStatus('status').default('todo').notNull(),
 }, t => [
+  check('work_stage',sql`${t.stage} in ('backlog','in_review','cancelled')`),
+  check('work_blockers',sql`cardinality(${t.blockers}) <= 24`),
+  index('work_parent_idx').on(t.projectId,t.parentId),
   check('work_dates',sql`${t.startDate} <= ${t.dueDate}`),
   check('work_points',sql`${t.points} BETWEEN 0 AND 100`),
   check('work_labels',sql`cardinality(${t.labels}) <= 8`),
@@ -212,3 +218,8 @@ export const workspaceRules = pgTable('workspace_rules',{
   org:uuid('org_id').primaryKey().references(()=>organizations.id,{onDelete:'cascade'}),
   config:jsonb('config').notNull(),
 }).enableRLS()
+
+export const issueSubscriptions=pgTable('issue_subscriptions',{
+  actor:varchar('actor',{length:255}).notNull(),
+  item:uuid('item').notNull().references(()=>projectWork.id,{onDelete:'cascade'}),
+},t=>[uniqueIndex('issue_subscription_actor_item').on(t.actor,t.item)]).enableRLS()
