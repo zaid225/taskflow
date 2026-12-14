@@ -1,11 +1,13 @@
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import type { ZodType } from 'zod'
+import { parse, readJson } from '../lib/request'
 import {
   createTaskSchema, reorderTaskSchema, taskIdSchema, taskQuerySchema, updateTaskSchema,
 } from '../../shared/schemas/tasks'
+import { createSubtaskSchema, updateSubtaskSchema } from '../../shared/schemas/subtasks'
+import type { SubtaskService } from '../services/subtask-service'
 import type { WorkerBindings } from '../db/client'
-import { RequestError, invalidInput, unauthenticated } from '../lib/api-error'
+import { RequestError, unauthenticated } from '../lib/api-error'
 import type { ApiEnv } from '../middleware/clerk-session'
 import type { TaskService } from '../services/task-service'
 
@@ -15,29 +17,25 @@ export type WithTasks = <Result>(
   action: (tasks: TaskService) => Promise<Result>,
 ) => Promise<Result>
 
-function parse<T>(schema: ZodType<T>, input: unknown) {
-  const result = schema.safeParse(input)
-  if (!result.success) throw invalidInput(result.error)
-  return result.data
-}
+export type WithSubtasks = <Result>(
+  env: WorkerBindings,
+  userId: string,
+  taskId: string,
+  action: (subtasks: SubtaskService) => Promise<Result>,
+) => Promise<Result>
 
-async function readJson(c: Context<ApiEnv>) {
-  if (c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-    throw new RequestError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send a JSON request body.')
-  }
-  try {
-    return await c.req.json<unknown>()
-  } catch {
-    throw new RequestError(400, 'INVALID_JSON', 'The request body is not valid JSON.')
-  }
-}
-
-export function createTaskRoutes(withTasks: WithTasks) {
+export function createTaskRoutes(withTasks: WithTasks, withSubtasks: WithSubtasks) {
   const routes = new Hono<ApiEnv>()
   function useTasks<T>(c: Context<ApiEnv>, action: (tasks: TaskService) => Promise<T>) {
     const userId = c.get('userId')
     if (!userId?.trim()) throw unauthenticated()
     return withTasks(c.env, userId, action)
+  }
+
+  function useSubtasks<T>(c: Context<ApiEnv>, taskId: string, action: (subtasks: SubtaskService) => Promise<T>) {
+    const userId = c.get('userId')
+    if (!userId?.trim()) throw unauthenticated()
+    return withSubtasks(c.env, userId, taskId, action)
   }
 
   routes.use('*', bodyLimit({
@@ -63,6 +61,28 @@ export function createTaskRoutes(withTasks: WithTasks) {
     .patch('/reorder', async (c) => {
       const input = parse(reorderTaskSchema, await readJson(c))
       return c.json({ data: await useTasks(c, (tasks) => tasks.reorder(input)) })
+    })
+    .get('/:taskId/subtasks', async c => {
+      const taskId = parse(taskIdSchema, c.req.param('taskId'))
+      return c.json({ data: await useSubtasks(c, taskId, subtasks => subtasks.list()) })
+    })
+    .post('/:taskId/subtasks', async c => {
+      const taskId = parse(taskIdSchema, c.req.param('taskId'))
+      const input = parse(createSubtaskSchema, await readJson(c))
+      const subtask = await useSubtasks(c, taskId, subtasks => subtasks.create(input))
+      return c.json({ data: subtask }, 201)
+    })
+    .patch('/:taskId/subtasks/:subtaskId', async c => {
+      const taskId = parse(taskIdSchema, c.req.param('taskId'))
+      const subtaskId = parse(taskIdSchema, c.req.param('subtaskId'))
+      const input = parse(updateSubtaskSchema, await readJson(c))
+      return c.json({ data: await useSubtasks(c, taskId, subtasks => subtasks.update(subtaskId, input)) })
+    })
+    .delete('/:taskId/subtasks/:subtaskId', async c => {
+      const taskId = parse(taskIdSchema, c.req.param('taskId'))
+      const subtaskId = parse(taskIdSchema, c.req.param('subtaskId'))
+      await useSubtasks(c, taskId, subtasks => subtasks.remove(subtaskId))
+      return c.body(null, 204)
     })
     .get('/:id', async (c) => {
       const id = parse(taskIdSchema, c.req.param('id'))

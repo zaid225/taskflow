@@ -7,7 +7,7 @@ export function TaskList({ tasks, onDetails }: { tasks: readonly Task[]; onDetai
     <Card className="gap-0 py-0">
       <ul className="divide-y divide-border">
         {tasks.map((task) => (
-          <li key={task.id} className="grid gap-2 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+          <li key={task.id} className="grid gap-2 px-3 py-3 text-sm hover:bg-muted/80 lg:py-2.5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
             <button type="button" className="control-focus w-fit max-w-full rounded-sm text-left font-medium wrap-break-word hover:underline" onClick={() => onDetails(task.id)}>
               {task.title}
             </button>

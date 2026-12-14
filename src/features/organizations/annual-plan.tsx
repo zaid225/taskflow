@@ -1,0 +1,121 @@
+import { downloadInvoices } from './invoice-export'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
+import { ExternalLink, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { annualCycles, annualPaise, type BillingInvoice, type BillingView } from '../../../shared/schemas/billing'
+import { useOrganizationApi } from './use-workspaces'
+
+export function AnnualPlan({org,userId}:{org:string;userId:string}) {
+  const api=useOrganizationApi()
+  const path='/'+org+'/billing'
+  const key=['billing',userId,org]
+  const cache=useQueryClient()
+  const [confirm,setConfirm]=useState<'subscribe'|'cancel'|null>(null)
+  const query=useQuery({queryKey:key,queryFn:()=>api<BillingView>(path),gcTime:0,retry:false})
+  const mutate=useMutation({
+    mutationFn:(action:'subscribe'|'cancel')=>api<BillingView>(path+'/'+action,'POST',{confirm:true}),
+    onMutate:()=>cache.cancelQueries({queryKey:key}),
+    onSuccess:data=>{cache.setQueryData(key,data); void cache.invalidateQueries({queryKey:['invoices',userId,org]}); setConfirm(null)},
+    onError:()=>{setConfirm(null);void query.refetch()},
+  })
+  const data=query.isSuccess?query.data:undefined
+  const busy=mutate.isPending || query.isFetching
+  const canStart=data && !data.report && ['free','expired','completed','cancelled'].includes(data.status)
+  const price='₹'+annualPaise/100
+  return <section className="space-y-4 rounded-xl border bg-card p-5 text-sm">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-lg font-semibold">Plan &amp; billing</h2>
+      <Button size="sm" variant="outline" disabled={busy} onClick={()=>{mutate.reset();setConfirm(null);void query.refetch();void cache.invalidateQueries({queryKey:['invoices',userId,org]})}}><RefreshCw/>Check status</Button>
+    </header>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="space-y-2 rounded-xl border p-4">
+        <h3 className="font-medium">Free</h3>
+        <p className="text-2xl font-semibold">₹0</p>
+        <p className="text-muted-foreground">Manage projects, plan sprints and discuss issues with your team.</p>
+      </div>
+      <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-4">
+        <h3 className="font-medium text-primary">Pro {data?.report && '· Current plan'}</h3>
+        <p><strong className="text-2xl">{price}</strong> / year per organization</p>
+        <p className="text-muted-foreground">₹1 a month, billed annually. Owners also get a report on completion, unassigned tickets and remaining points.</p>
+      </div>
+    </div>
+    {query.isPending && <p role="status">Checking subscription…</p>}
+    {query.isError && <p role="alert">{query.error.message}</p>}
+    {mutate.isError && <p role="alert">{mutate.error.message}</p>}
+    {data && (data.mode==='disabled' ? <p>Checkout is not configured. You can keep using the free workspace.</p> : <>
+      {data.mode==='test' && <p className="rounded-lg bg-muted p-3 font-medium">Test mode · Use Razorpay test payment details only.</p>}
+      <p role="status">Subscription status · {data.status}{data.stopping && ' · Renewal stopped'}</p>
+      {data.end && <p>Current period ends {new Date(data.end*1000).toLocaleDateString()}.</p>}
+      {data.checkout && <>
+        <Button asChild><a href={data.checkout} target="_blank" rel="noopener noreferrer">Continue on Razorpay <ExternalLink/></a></Button>
+        <p>After checkout, return here and select Check status. Access starts after payment verification.</p>
+      </>}
+      {data.status==='created' && !data.checkout && <p>Checkout link unavailable. Check status before retrying.</p>}
+      {data.status==='authenticated' && <p>Authorization received. Waiting for the first paid cycle.</p>}
+      {['paused','pending','halted'].includes(data.status) && <p>Check your Razorpay payment notifications or contact the billing administrator.</p>}
+      {!confirm && canStart && <Button disabled={busy} onClick={()=>setConfirm('subscribe')}>Review subscription</Button>}
+      {!confirm && data.status==='active' && !data.stopping && <Button disabled={busy} variant="outline" onClick={()=>setConfirm('cancel')}>Stop renewal</Button>}
+      {confirm && <div className="space-y-3 rounded-lg border p-4">
+        <p>{confirm==='subscribe' ? 'Authorize '+price+' annually for up to '+annualCycles+' payments. Stop renewal here before the next charge. Payment details stay with Razorpay.' :
+          'Stop future charges at the end of this billing period? Your projects and issues will stay available.'}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={()=>mutate.mutate(confirm)}>{mutate.isPending?'Please wait…':confirm==='subscribe'?'Create checkout':'Confirm stop renewal'}</Button>
+          <Button variant="ghost" disabled={busy} onClick={()=>setConfirm(null)}>Go back</Button>
+        </div>
+      </div>}
+      {data.status!=='free' && <InvoiceHistory org={org} userId={userId}/>}
+      {data.report && <section className="space-y-3 border-t pt-4">
+        <h3 className="font-semibold">Project health</h3>
+        {!data.report.length && <p>Create a project to see its first report.</p>}
+        {data.report.map(row=><Link className="grid gap-2 rounded-lg border p-3 hover:bg-muted" key={row.id} to={'/organizations/'+org+'?project='+row.id}>
+          <strong className="wrap-anywhere">{row.name}</strong>
+          <progress className="h-2 w-full accent-primary" aria-label={row.name+' completion'} max={row.tickets||1} value={row.completed}/>
+          <span>{row.completed}/{row.tickets} done · {row.unassigned} unassigned · {row.openPoints} open points</span>
+        </Link>)}
+      </section>}
+    </>)}
+  </section>
+}
+
+const rupees = (paise:number) => (paise/100).toLocaleString('en-IN',{style:'currency',currency:'INR'})
+const date = (seconds:number) => new Date(seconds*1000).toLocaleDateString('en-IN',{dateStyle:'medium'})
+
+function InvoiceHistory({org,userId}:{org:string;userId:string}) {
+  const api=useOrganizationApi()
+  const history=useQuery({
+    queryKey:['invoices',userId,org], queryFn:()=>api<BillingInvoice[]>('/'+org+'/billing/invoices'),
+    gcTime:0, retry:false, refetchOnWindowFocus:false,
+  })
+  return <section className="space-y-3 border-t pt-4">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h3 className="font-semibold">Billing history</h3>
+        <p className="text-xs text-muted-foreground">Latest invoices for this subscription</p>
+      </div>
+      {history.isSuccess && history.data.length>0 && <Button size="sm" variant="outline" onClick={()=>downloadInvoices(history.data)}>Export CSV</Button>}
+      <Button size="sm" variant="ghost" disabled={history.isFetching} onClick={()=>void history.refetch()}>
+        <RefreshCw/>Refresh invoices
+      </Button>
+    </header>
+    {history.isPending && <p role="status">Loading invoices…</p>}
+    {history.isError && <p role="alert">Invoices are unavailable. Try refreshing invoices.</p>}
+    {history.isSuccess && (!history.data.length ? <p>No invoices yet.</p> :
+      <ul className="divide-y rounded-xl border">
+        {history.data.map(item=><li key={item.id} className="flex flex-wrap items-center gap-3 p-3">
+          <div className="min-w-36 flex-1 wrap-anywhere">
+            <p className="font-medium">{item.id}</p>
+            <p className="text-xs text-muted-foreground">Issued {date(item.issued)}{item.paid && ' · Paid '+date(item.paid)}</p>
+          </div>
+          <span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{item.status.replaceAll('_',' ')}</span>
+          <div className="text-right tabular-nums">{rupees(item.amount)}
+            <p className="text-xs text-muted-foreground">{rupees(item.amountPaid)} paid</p>
+          </div>
+          {item.receipt && <Button asChild variant="outline" size="sm">
+            <a href={item.receipt} target="_blank" rel="noopener noreferrer">View invoice <ExternalLink/></a>
+          </Button>}
+        </li>)}
+      </ul>)}
+  </section>
+}

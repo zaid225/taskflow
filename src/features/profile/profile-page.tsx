@@ -28,6 +28,10 @@ export function ProfilePage() {
           <dl className="space-y-3 text-sm">
             <div><dt className="font-medium">Name</dt><dd className="break-words text-muted-foreground">{user?.fullName || 'No name added'}</dd></div>
             <div><dt className="font-medium">Primary email</dt><dd className="break-all text-muted-foreground">{user?.primaryEmailAddress?.emailAddress || 'No primary email'}</dd></div>
+            {import.meta.env.VITE_COLLABORATION_ENABLED === 'true' && user && <div>
+              <dt className="font-medium">Account ID for project sharing</dt>
+              <dd className="select-all break-all text-muted-foreground">{user.id}</dd>
+            </div>}
           </dl>
         </CardContent>
       </Card>

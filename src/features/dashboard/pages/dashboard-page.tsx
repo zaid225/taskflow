@@ -7,6 +7,7 @@ import { useTaskList, useTaskStats } from '@/features/tasks/api/task-queries'
 import { TaskDialogs } from '@/features/tasks/components/task-dialogs'
 import { useTaskDialogs } from '@/features/tasks/components/task-dialog-state'
 import { TaskEmpty, TaskError, TaskLoading } from '@/features/tasks/components/task-feedback'
+import { TaskAnalyticsPanel } from './task-analytics-panel'
 import { TaskList } from '@/features/tasks/components/task-list'
 
 const metrics = [
@@ -22,11 +23,11 @@ export function DashboardPage() {
   const { dialog, setDialog } = useTaskDialogs()
   const create = () => setDialog({ type: 'create' })
   return (
-    <div className="space-y-8">
-      <section className="flex flex-wrap items-start justify-between gap-4 rounded-xl border bg-card px-5 py-7 sm:px-7">
-        <div className="space-y-2">
+    <div className="space-y-5">
+      <section className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
+        <div className="space-y-1">
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Workspace overview</h1>
-          <p className="max-w-xl text-muted-foreground">Track progress and pick up where you left off.</p>
+          <p className="max-w-xl text-sm text-muted-foreground">Track progress and pick up where you left off.</p>
         </div>
         <Button type="button" onClick={create}><Plus /> New task</Button>
       </section>
@@ -48,6 +49,7 @@ export function DashboardPage() {
           ))}
         </section>
       )}
+      {recent.data && !recent.isError && <TaskAnalyticsPanel tasks={recent.data} onOpen={id => setDialog({ type: 'details', id })} />}
       <section aria-labelledby="recent-tasks-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="recent-tasks-heading" className="text-lg font-semibold">Recent tasks</h2>

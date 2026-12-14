@@ -1,6 +1,9 @@
 import { ClerkProvider } from '@clerk/react'
-import { BrowserRouter, useNavigate } from 'react-router'
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Routes, Route, useNavigate } from 'react-router'
 import { AppRoutes } from './router'
+
+const LaunchDemo = lazy(async () => ({ default: (await import('@/features/workflows/launch-demo')).LaunchDemo }))
 
 const publishableKey = (import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined)?.trim()
 
@@ -34,7 +37,10 @@ function AppWithAuth() {
 export function App() {
   return (
     <BrowserRouter>
-      <AppWithAuth />
+      <Routes>
+        <Route path="/demo/launch" element={<Suspense fallback={<p role="status" className="p-6">Loading launch rehearsal…</p>}><LaunchDemo /></Suspense>} />
+        <Route path="*" element={<AppWithAuth />} />
+      </Routes>
     </BrowserRouter>
   )
 }

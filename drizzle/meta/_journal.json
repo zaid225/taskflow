@@ -15,6 +15,83 @@
       "when": 1795327933588,
       "tag": "0001_user_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795351962943,
+      "tag": "0002_subtasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796985506335,
+      "tag": "0003_ticket_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797013889071,
+      "tag": "0004_organization_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797052667325,
+      "tag": "0005_organization_projects",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797144620219,
+      "tag": "0006_project_planning",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797145707324,
+      "tag": "0007_workspace_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797146443120,
+      "tag": "0008_project_issues",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797146620863,
+      "tag": "0009_issue_discussion",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797147172644,
+      "tag": "0010_annual_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797152432222,
+      "tag": "0011_workspace_tools",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797190168532,
+      "tag": "0012_issue_workflow",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,23 @@ try {
     ['GET', '/tasks'], ['GET', '/tasks/stats'], ['GET', '/tasks/' + id],
     ['POST', '/tasks'], ['PATCH', '/tasks/reorder'],
     ['PATCH', '/tasks/' + id], ['DELETE', '/tasks/' + id],
+    ['GET', '/tasks/' + id + '/subtasks'], ['POST', '/tasks/' + id + '/subtasks'],
+    ['PATCH', '/tasks/' + id + '/subtasks/' + id], ['DELETE', '/tasks/' + id + '/subtasks/' + id],
+    ['GET', '/tasks/' + id + '/discussion'], ['POST', '/tasks/' + id + '/discussion'],
+    ['GET', '/organizations/' + id + '/settings'], ['PUT', '/organizations/' + id + '/logo'],
+    ['GET', '/organizations/' + id + '/projects/' + id + '/logo'],
+    ['DELETE', '/organizations/' + id + '/projects/' + id + '/logo'],
+    ['PATCH', '/organizations/' + id + '/projects/' + id + '/items/' + id],
+    ['GET', '/organizations/' + id + '/projects/' + id + '/items/' + id + '/comments'],
+    ['POST', '/organizations/' + id + '/projects/' + id + '/items/' + id + '/comments'],
+    ['GET', '/organizations/' + id + '/documents'], ['PUT', '/organizations/' + id + '/documents'],
+    ['GET', '/organizations/' + id + '/documents/' + id], ['POST','/organizations/' + id + '/inbox/read'],
+    ['GET', '/organizations/' + id + '/rules'], ['PUT', '/organizations/' + id + '/rules'],
+    ['GET', '/organizations/' + id + '/inbox'], ['GET', '/organizations/' + id + '/overview'], ['GET', '/organizations/' + id + '/billing'],
+    ['GET', '/organizations/' + id + '/billing/invoices'],
+    ['POST', '/organizations/' + id + '/billing/subscribe'], ['POST', '/organizations/' + id + '/billing/cancel'],
+    ['GET', '/organizations'], ['POST', '/organizations/redeem'],
+    ['GET', '/workflows/ai/status'], ['POST', '/workflows/ai/plan'],
     ['POST', '/profile'], ['PUT', '/profile'],
   ]) {
     const response = await fetch(origin + '/api/v1' + path, { method, redirect: 'manual' })
@@ -33,7 +50,7 @@ try {
     assert.equal((await response.json()).error.code, 'NOT_FOUND')
   }
 
-  for (const path of ['/', '/dashboard', '/tasks', '/board', '/profile', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/sso-callback']) {
+  for (const path of ['/', '/dashboard', '/tasks', '/tasks/' + id, '/discussion/' + id, '/board', '/calendar', '/execution', '/timeline', '/focus', '/workflows', '/workflows?studio=ai', '/profile', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/sso-callback']) {
     const response = await fetch(origin + path, { headers: { Accept: 'text/html' } })
     assert.equal(response.status, 200, path)
     assert.match(response.headers.get('content-type') ?? '', /text\/html/)

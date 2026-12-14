@@ -8,14 +8,22 @@ import { ForgotPasswordPage } from '@/features/auth/forgot-password-page'
 import { CredentialsPage } from '@/features/auth/credentials-page'
 import { SessionTaskPage } from '@/features/auth/session-task-page'
 import { VerifyEmailPage } from '@/features/auth/verify-email-page'
-import { ProfilePage } from '@/features/profile/profile-page'
-import { DashboardPage } from '@/features/dashboard/pages/dashboard-page'
 import { TaskLoading } from '@/features/tasks/components/task-feedback'
 import { TaskWorkspace } from '@/features/tasks/task-workspace'
-import { TasksPage } from '@/features/tasks/pages/tasks-page'
 import { DesignSystemPage } from '@/pages/design-system-page'
 import { NotFoundPage } from '@/pages/not-found-page'
 
+const DiscussionPage = lazy(() => import('@/features/discussion/discussion-page'))
+const OrganizationsPage = lazy(() => import('@/features/organizations/organizations-page'))
+const ExecutionPage = lazy(async () => ({ default: (await import('@/features/execution/execution-page')).ExecutionPage }))
+const TimelinePage = lazy(async () => ({ default: (await import('@/features/execution/timeline-page')).TimelinePage }))
+const FocusPage = lazy(async () => ({ default: (await import('@/features/execution/focus-page')).FocusPage }))
+const WorkflowsPage = lazy(async () => ({ default: (await import('@/features/workflows/workflows-page')).WorkflowsPage }))
+const ProfilePage = lazy(async () => ({ default: (await import('@/features/profile/profile-page')).ProfilePage }))
+const DashboardPage = lazy(async () => ({ default: (await import('@/features/dashboard/pages/dashboard-page')).DashboardPage }))
+const TaskLinkPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/task-link-page')).TaskLinkPage }))
+const TasksPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/tasks-page')).TasksPage }))
+const CalendarPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/calendar-page')).CalendarPage }))
 const BoardPage = lazy(async () => ({ default: (await import('@/features/tasks/pages/board-page')).BoardPage }))
 
 export function AppRoutes({ configured }: { configured: boolean }) {
@@ -36,9 +44,17 @@ export function AppRoutes({ configured }: { configured: boolean }) {
         <Route path="auth/session-task" element={<SessionTaskPage />} />
         <Route element={<RequireSession />}>
           <Route element={<TaskWorkspace><AppShell authenticated /></TaskWorkspace>}>
-            <Route path="dashboard" element={<DashboardPage />} />
-            <Route path="profile" element={<ProfilePage />} />
-            <Route path="tasks" element={<TasksPage />} />
+            {import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' && <Route path="organizations/:orgId?" element={<Suspense fallback={<TaskLoading label="Loading organizations" />}><OrganizationsPage /></Suspense>} />}
+            {import.meta.env.VITE_COLLABORATION_ENABLED === 'true' && <Route path="discussion/:taskId" element={<Suspense fallback={<TaskLoading label="Loading discussion" />}><DiscussionPage /></Suspense>} />}
+            <Route path="execution" element={<Suspense fallback={<TaskLoading label="Loading execution" />}><ExecutionPage /></Suspense>} />
+            <Route path="timeline" element={<Suspense fallback={<TaskLoading label="Loading timeline" />}><TimelinePage /></Suspense>} />
+            <Route path="focus" element={<Suspense fallback={<TaskLoading label="Loading focus" />}><FocusPage /></Suspense>} />
+            <Route path="workflows" element={<Suspense fallback={<TaskLoading label="Loading workflows" />}><WorkflowsPage /></Suspense>} />
+            <Route path="dashboard" element={<Suspense fallback={<TaskLoading label="Loading dashboard" />}><DashboardPage /></Suspense>} />
+            <Route path="profile" element={<Suspense fallback={<TaskLoading label="Loading profile" />}><ProfilePage /></Suspense>} />
+            <Route path="tasks" element={<Suspense fallback={<TaskLoading label="Loading tasks" />}><TasksPage /></Suspense>} />
+            <Route path="tasks/:taskId" element={<Suspense fallback={<TaskLoading label="Loading task link" />}><TaskLinkPage /></Suspense>} />
+            <Route path="calendar" element={<Suspense fallback={<TaskLoading label="Loading calendar" />}><CalendarPage /></Suspense>} />
             <Route path="board" element={<Suspense fallback={<TaskLoading label="Loading board" />}><BoardPage /></Suspense>} />
           </Route>
         </Route>

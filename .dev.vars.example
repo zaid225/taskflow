@@ -3,3 +3,34 @@ CLERK_PUBLISHABLE_KEY=pk_test_REPLACE_ME
 CLERK_SECRET_KEY=sk_test_REPLACE_ME
 CLERK_AUTHORIZED_PARTIES=http://localhost:8787,http://127.0.0.1:8787
 DATABASE_URL=postgresql://taskflow_runtime:REPLACE_ME@localhost:5432/taskflow?sslmode=verify-full
+
+# Optional local AI planning. Keep real values out of this example file.
+AI_PLANNING_ENABLED=false
+OPENAI_API_KEY=
+OPENAI_PLANNING_MODEL=
+
+COLLABORATION_ENABLED=false
+
+ORGANIZATIONS_ENABLED=false
+
+# Optional annual organization billing. Leave empty to disable.
+RAZORPAY_MODE=
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+RAZORPAY_PLAN_ID=
+
+# Private workspace logos. Worker only, never prefix these with VITE_.
+# Supabase S3 endpoint ending in /storage/v1/s3
+SUPABASE_BUCKET_REGION=
+SUPABASE_STORAGE_ACCESS_KEY_ID=
+SUPABASE_URL=
+SUPABASE_STORAGE_SECRET_KEY=
+
+# Enable only after migration 0012 in the target environment.
+ISSUE_WORKFLOW_ENABLED=false
+# Requires private taskflow-issue-images bucket and Worker S3 credentials.
+ISSUE_IMAGES_ENABLED=false
+# Project UUID and fixed GitHub owner/repo. Use read-only pull request access.
+GITHUB_REVIEW_PROJECT=
+GITHUB_REVIEW_REPOSITORY=
+GITHUB_REVIEW_TOKEN=
