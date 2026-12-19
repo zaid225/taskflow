@@ -40,3 +40,6 @@ worker-configuration.d.ts
 
 # Local Supabase TLS trust configuration
 prod-ca-2021.crt
+
+# GitHub App signing keys
+*.pem

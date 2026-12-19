@@ -132,6 +132,7 @@ export function SettingsPanel({ path, name, owner }: Identity & {owner: boolean}
     <div className="min-w-0 space-y-4">
       <h2 className="text-lg font-semibold">{label} settings</h2>
       <p className="text-sm text-muted-foreground">{project?'Visible to project editors and the owner.':'Visible to organization members.'} Only the owner can make changes.</p>
+      {owner && !project && <Audit key={path} path={path}/>}
       {owner && <LogoEditor path={path} name={name}/>}
     </div>
     {settings.isPending ? <p role="status">Loading settings…</p> : settings.isError ?
@@ -149,4 +150,36 @@ export function SettingsPanel({ path, name, owner }: Identity & {owner: boolean}
         {save.isError && <p role="alert">{save.error.message}</p>}
       </form>}
   </section>
+}
+
+type AuditRow={seq:string;resource:string;operation:string;actor:string|null;target:string|null;at:string}
+
+function Audit({path}:{path:string}){
+  const {userId}=useAuth()
+  const api=useOrganizationApi()
+  const [open,toggle]=useState(false)
+  const [pages,setPages]=useState<string[]>([])
+  const cursor=pages.at(-1)
+  const query=useQuery({
+    queryKey:['audit',userId,path,cursor],gcTime:0,enabled:open,retry:false,
+    queryFn:()=>api<AuditRow[]|null>(path+'/audit'+(cursor?'?before='+cursor:'')),
+  })
+  return <details onToggle={e=>toggle(e.currentTarget.open)} className="text-sm">
+    <summary className="control-focus cursor-pointer font-medium">Workspace audit log</summary>
+    {query.isError?<Button onClick={()=>void query.refetch()}>Retry log</Button>:
+      query.isPending?'Loading history…':!query.data?'Audit logging is disabled.':<>
+        {!query.data.length&&<p>No more events.</p>}
+        <ol className="max-h-80 overflow-auto">{query.data.map(row=>
+          <li key={row.seq} className="border-b py-2 wrap-anywhere">
+            <strong>{row.resource.replaceAll('_',' ')} · {row.operation.toLowerCase()}</strong>
+            <p>{row.actor??'System'} · {new Date(row.at).toLocaleString()}</p>
+            {row.target&&<small>{row.target}</small>}
+          </li>)}</ol>
+        <Button variant="ghost" disabled={!cursor} onClick={()=>setPages(pages.slice(0,-1))}>Newer</Button>
+        <Button variant="ghost" disabled={query.data.length<50} onClick={()=>{
+          const last=query.data?.at(-1)
+          if(last)setPages([...pages,last.seq])
+        }}>Older</Button>
+      </>}
+  </details>
 }

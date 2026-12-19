@@ -6,6 +6,11 @@ export interface WorkerBindings {
   CLERK_PUBLISHABLE_KEY?: string
   CLERK_SECRET_KEY?: string
   CLERK_AUTHORIZED_PARTIES?: string
+  WORKSPACE_EVENTS_ENABLED?:string
+  RAZORPAY_WEBHOOK_SECRET?:string
+  MCP_GRANT_SECRET?:string
+  AI_REQUESTS_PER_MINUTE?:string
+  AI_MAX_OUTPUT_TOKENS?:string
   RAZORPAY_MODE?: string
   RAZORPAY_KEY_ID?: string
   RAZORPAY_KEY_SECRET?: string
@@ -18,15 +23,32 @@ export interface WorkerBindings {
   DATABASE_URL?: string
   COLLABORATION_ENABLED?: string
   ISSUE_IMAGES_ENABLED?:string
+  ISSUE_ALERTS_ENABLED?:string
+  VAPID_PRIVATE_KEY?:string
+  VAPID_PUBLIC_KEY?:string
+  VAPID_SUBJECT?:string
+  ISSUE_INTAKE_ENABLED?:string
+  PROJECT_SCHEDULES_ENABLED?:string
+  TEAM_SPACES_ENABLED?:string
+  WORKSPACE_TEAMS_ENABLED?:string
   ISSUE_WORKFLOW_ENABLED?:string
+  GITHUB_APP_ID?: string
+  GITHUB_APP_SLUG?: string
+  GITHUB_CLIENT_ID?: string
+  GITHUB_CLIENT_SECRET?: string
+  GITHUB_PRIVATE_KEY?: string
+  GITHUB_TOKEN_ENCRYPTION_KEY?: string
+  GITHUB_WEBHOOK_SECRET?: string
   GITHUB_REVIEW_TOKEN?:string
   GITHUB_REVIEW_PROJECT?:string
   GITHUB_REVIEW_REPOSITORY?:string
   ORGANIZATIONS_ENABLED?: string
   APP_ENV?: string
+  LOCAL_TEAM_PREVIEW?:string
+  LOCAL_GEMINI_MODEL?:string
   AI_PLANNING_ENABLED?: string
-  OPENAI_API_KEY?: string
-  OPENAI_PLANNING_MODEL?: string
+  OPENROUTER_API_KEY?: string
+  OPENROUTER_PLANNING_MODEL?: string
 }
 
 export type TaskDatabase = NodePgDatabase<Record<string, never>>

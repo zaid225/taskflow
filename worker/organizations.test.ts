@@ -1,3 +1,6 @@
+import { dispatchSchedules } from './services/schedules'
+import { shiftDay,type Schedule } from '../shared/schemas/schedules'
+import { dispatchAlerts } from './services/web-push'
 import type { ClerkHonoVariables } from '@clerk/hono'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
@@ -21,7 +24,7 @@ const app = createApp({
   },
 })
 function request(actor: string, path: string, method = 'GET', body?: unknown, enabled = true) {
-  return app.request('/api/v1/organizations' + path, { method, headers: { 'test-user': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { ISSUE_WORKFLOW_ENABLED:'true', ORGANIZATIONS_ENABLED: String(enabled) })
+  return app.request('/api/v1/organizations' + path, { method, headers: { 'test-user': actor, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { ISSUE_ALERTS_ENABLED:'true', ISSUE_WORKFLOW_ENABLED:'true', ORGANIZATIONS_ENABLED: String(enabled) })
 }
 async function payload<T>(res: Response): Promise<T> {
   expect(res.ok).toBe(true)
@@ -40,6 +43,31 @@ beforeAll(async () => {
   await pg.exec(await readFile(new URL('../drizzle/0010_annual_billing.sql', import.meta.url),'utf8'))
   await pg.exec(await readFile(new URL('../drizzle/0011_workspace_tools.sql', import.meta.url),'utf8'))
   await pg.exec(await readFile(new URL('../drizzle/0012_issue_workflow.sql', import.meta.url),'utf8'))
+  await pg.exec(`CREATE SCHEMA realtime; CREATE SCHEMA auth;
+    CREATE TABLE realtime.messages (extension text);
+    INSERT INTO realtime.messages VALUES ('broadcast');
+    ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+    GRANT USAGE ON SCHEMA realtime TO anon, authenticated;
+    GRANT SELECT, INSERT ON realtime.messages TO anon, authenticated;
+    CREATE POLICY other_application ON realtime.messages FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
+    CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS $$ SELECT current_setting('test.jwt',true)::jsonb $$;
+    CREATE FUNCTION realtime.topic() RETURNS text LANGUAGE sql AS $$ SELECT current_setting('test.topic',true) $$;
+    CREATE TABLE realtime.notifications (payload jsonb,event text,topic text,private boolean);
+    CREATE FUNCTION realtime.send(jsonb,text,text,boolean) RETURNS void LANGUAGE sql AS $$ INSERT INTO realtime.notifications VALUES ($1,$2,$3,$4) $$;`)
+  await pg.exec(await readFile(new URL('../scripts/sql/taskflow-workspace-realtime.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0013_issue_alerts.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../scripts/sql/taskflow-workspace-refresh.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0014_workspace_teams.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0015_project_views.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0016_project_records.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0017_issue_events.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0018_team_spaces.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0019_team_collaboration.sql',import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0020_issue_lanes.sql',import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0021_project_schedules.sql',import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0022_issue_intake.sql',import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0023_workspace_events.sql',import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../scripts/sql/taskflow-workspace-refresh.sql', import.meta.url),'utf8'))
   await pg.exec('set role taskflow_runtime')
 }, 30000)
 afterAll(() => pg.close())
@@ -273,10 +301,26 @@ it('saves issue fields, rejects stale changes and unassigns revoked editors', as
   expect(await payload(await request('dev','/'+id+'/inbox'))).toMatchObject([{read:true}])
   expect(await payload(await request('lead','/'+id+'/inbox'))).toEqual([])
   expect(await payload(await request('dev','/'+id+'/overview'))).toMatchObject([{projectId:id,assignee:member,labels:['API']}])
+  const overview='/'+id+'/overview'
+  await request('dev',path+'/items/'+item+'/subscription','PUT',{following:true})
+  expect(await payload(await request('dev',overview))).toMatchObject([{following:true,lastComment:null}])
+  expect(await payload(await request('lead',overview))).toMatchObject([{following:false,lastComment:expect.any(String)}])
   expect((await request('dev','/'+id+'/billing')).status).toBe(403)
   const read = async ()=>(await payload<{items:unknown[]}>(await request('lead',path))).items[0]
   expect(await read()).toMatchObject({...change,revision:2})
+  const search=async(text:string)=>payload(await request('dev','/'+id+'/search','POST',{text}))
+  expect(await search('VERIFY')).toMatchObject({descriptions:[{id:item,excerpt:'Verify docs'}]})
+  expect(await search('comment')).toMatchObject({comments:[{id:item,commentId:message.id}]})
   await request('lead',path+'/members','PUT',{member,grant:false})
+  expect(await search('comment')).toMatchObject({comments:[]})
+  expect(await search('Verify')).toMatchObject({descriptions:[]})
+  await pg.exec('reset role')
+  try {
+    const topic = 'taskflow:inbox:'+id+':dev'
+    const events = await pg.query("select * from realtime.notifications where topic like $1 and event='changed'", ['taskflow:inbox:'+id+':%'])
+    // Comment, one idempotent read receipt, then access removal.
+    expect(events.rows).toEqual(Array(3).fill({topic,private:true,event:'changed',payload:{}}))
+  } finally { await pg.exec('set role taskflow_runtime') }
   expect(await read()).toMatchObject({assignee:null,revision:3})
   expect(await payload(await request('dev','/'+id+'/overview'))).toEqual([])
   expect(await payload(await request('dev','/'+id+'/inbox'))).toEqual([])
@@ -401,7 +445,7 @@ it('only applies priority automation on new matching tickets and guards rule rev
   await request('planner','','POST',{id,name:'Flow'})
   const path='/'+id+'/rules'
   const input={revision:0,names:{todo:'Ready',in_progress:'Working',done:'Shipped'},
-    labels:[{name:'Regression',group:'Quality'}],rule:{contains:'bug',priority:'high'}}
+    labels:[{name:'Regression',group:'Quality'}],rule:{contains:'bug',priority:'high',routeToOwner:true}}
   expect((await request('planner',path,'PUT',{...input,labels:[...input.labels,...input.labels]})).status).toBe(400)
   expect(await payload(await request('planner',path,'PUT',input))).toMatchObject({revision:1})
   expect((await request('planner',path,'PUT',input)).status).toBe(409)
@@ -409,7 +453,7 @@ it('only applies priority automation on new matching tickets and guards rule rev
   for(const title of ['BUG in search','Improve navigation']) {
     expect((await request('planner',base+'/items','POST',{title,kind:'ticket',id:crypto.randomUUID()})).ok).toBe(true)
   }
-  expect(await payload(await request('planner',base))).toMatchObject({items:[{priority:'high'},{priority:'medium'}]})
+  expect(await payload(await request('planner',base))).toMatchObject({items:[{priority:'high',assignee:'owner'},{priority:'medium',assignee:null}]})
 })
 
 it('checks workflow links, stages, retries and private subscriptions within project access',async()=>{
@@ -464,4 +508,759 @@ it('keeps basic issue editing available with workflow disabled and rejects advan
   expect((await basic('/items/'+item,'PATCH',{status:'in_review',revision:1})).status).toBe(409)
   expect((await basic('/items/'+item,'PATCH',{status:'done',revision:1})).status).toBe(204)
   expect(await payload(await basic(''))).toMatchObject({advanced:false,following:[],items:[{status:'done'}]})
+})
+
+it('updates tickets atomically and rolls back stale, cross-project or non-ticket selections',async()=>{
+  const org=crypto.randomUUID()
+  const projects='/'+org+'/projects'
+  const other=crypto.randomUUID()
+  const path=projects+'/'+org
+  const first=crypto.randomUUID(),second=crypto.randomUUID(),epic=crypto.randomUUID(),foreign=crypto.randomUUID()
+  await request('manager','','POST',{id:org,name:'Batch team'})
+  await request('manager',projects,'POST',{id:other,name:'Other'})
+  for(const id of [first,second,epic,foreign]){
+    const url=projects+'/'+(id===foreign?other:org)+'/items'
+    expect((await request('manager',url,'POST',{id,kind:id===epic?'epic':'ticket',title:'Ticket '+id})).status).toBe(204)
+  }
+  const patch=(ids:string[],change:unknown,actor='manager',revision=1)=>request(actor,path+'/items','PATCH',{
+    items:ids.map(id=>({id,revision})),change,
+  })
+  const status={status:'in_review'}
+  expect((await patch([first],status,'')).status).toBe(401)
+  expect((await patch([first],status,'outsider')).status).toBe(404)
+  expect((await patch([first,first],status)).status).toBe(400)
+  expect((await patch([first],{...status,userId:'manager'})).status).toBe(400)
+  expect((await patch([first],{assignee:crypto.randomUUID()})).status).toBe(400)
+  for(const invalid of [foreign,epic,crypto.randomUUID()]){
+    expect((await patch([first,invalid],status)).status).toBe(409)
+  }
+  expect((await patch([first],status)).status).toBe(204)
+  expect((await patch([first,second],{priority:'high'})).status).toBe(409)
+  expect((await patch([second],status)).status).toBe(204)
+  expect((await patch([first,second],{priority:'high'},'manager',2)).status).toBe(204)
+  expect((await patch([first,second],{assignee:'owner'},'manager',3)).status).toBe(204)
+  const data=await payload<{items:{kind:string}[]}>(await request('manager',path))
+  expect(data.items.filter(i=>i.kind==='ticket')).toMatchObject(Array(2).fill({revision:4,status:'in_review',priority:'high',assignee:'owner'}))
+})
+
+it('reserves private workspace broadcasts for the corresponding Clerk member even with broad external policies', async()=>{
+  const id=crypto.randomUUID()
+  await request('reader','','POST',{id,name:'Inbox alerts'})
+  await pg.exec('reset role')
+  try {
+    await pg.exec(`set role authenticated; set test.jwt='{"sub":"reader"}'; set test.topic='taskflow:inbox:${id}:reader'`)
+    const messages=async()=> (await pg.query('select * from realtime.messages')).rows
+    expect(await messages()).toHaveLength(1)
+    await expect(pg.exec("insert into realtime.messages values ('broadcast')")).rejects.toThrow()
+    await pg.exec(`set test.topic='taskflow:inbox:${id}:another'`)
+    expect(await messages()).toHaveLength(0)
+    await pg.exec(`set test.jwt='{"sub":"another"}'`)
+    expect(await messages()).toHaveLength(0)
+    await pg.exec(`set role anon`)
+    expect(await messages()).toHaveLength(0)
+    await pg.exec("set test.topic='unrelated'")
+    expect(await messages()).toHaveLength(1)
+  } finally { await pg.exec('reset role; set role taskflow_runtime') }
+})
+
+it('persists personal alerts, scopes preferences and history and rechecks access after revocation',async()=>{
+  const org=crypto.randomUUID()
+  const owner='alert_owner', member='alert_member'
+  const base='/'+org, project=base+'/projects/'+org, feed=base+'/notifications'
+  const item=crypto.randomUUID(), issue=project+'/items/'+item
+  const history=async(actor:string,suffix='')=>payload<{id:string;kind:string;read:boolean}[]>(await request(actor,feed+suffix))
+  await request(owner,'','POST',{id:org,name:'Alerts'})
+  expect((await request('',feed)).status).toBe(401)
+  expect((await request('other',feed)).status).toBe(404)
+  const {code}=await payload<{code:string}>(await request(owner,base+'/invitations','POST',{email:member+'@example.org'}))
+  await request(member,'/redeem','POST',{code,confirm:true})
+  const {people}=await payload<{people:{id:string}[]}>(await request(owner,base))
+  const id=people[0].id
+  await request(owner,project+'/members','PUT',{member:id,grant:true})
+  await request(owner,project+'/items','POST',{id:item,title:'Write tests',kind:'ticket'})
+  const today=(await pg.query<{today:string}>("select (now() at time zone 'Asia/Kolkata')::date::text today")).rows[0].today
+  const change={title:'Write tests',description:'Review',status:'in_review',priority:'high',assignee:id,
+    dueDate:today,startDate:null,revision:1,labels:[],points:3}
+  expect((await request(owner,issue,'PATCH',change)).status).toBe(204)
+  const schedule=()=>dispatchAlerts({ORGANIZATIONS_ENABLED:'true',ISSUE_ALERTS_ENABLED:'true'},
+    ()=>({db:db as unknown as TaskDatabase,close:async()=>{}}))
+  await schedule()
+  await schedule()
+  const entries=await history(member)
+  expect(entries.map(e=>e.kind).sort()).toEqual(['assignment','due','priority','status'])
+  expect((await history(member,'?before='+entries[0].id)).length).toBe(3)
+  expect(await history(owner)).toEqual([])
+  expect((await request(owner,feed+'/read','POST',{ids:[entries[0].id]})).status).toBe(404)
+  expect((await request(member,feed+'/read','POST',{ids:[entries[0].id,crypto.randomUUID()]})).status).toBe(404)
+  expect((await history(member))[0].read).toBe(false)
+  expect((await request(member,feed+'/read','POST',{ids:[entries[0].id]})).status).toBe(204)
+  expect((await history(member))[0].read).toBe(true)
+  expect((await request(member,feed+'/settings','PUT',{actor:owner,muted:[]})).status).toBe(400)
+  expect((await request(member,feed+'/settings','PUT',{muted:['comment','status']})).status).toBe(204)
+  expect(await payload(await request(owner,feed+'/settings'))).toMatchObject({muted:[]})
+  expect(await payload(await request(member,feed+'/settings'))).toMatchObject({muted:['comment','status']})
+  const endpoint='https://fcm.googleapis.com/fcm/send/'+'a'.repeat(60)
+  const device=(actor:string,action:string)=>app.request('/api/v1/organizations'+feed+'/push/'+action,{
+    method:'POST',headers:{'test-user':actor,'Content-Type':'application/json'},body:JSON.stringify({endpoint}),
+  },{ORGANIZATIONS_ENABLED:'true',ISSUE_ALERTS_ENABLED:'true',VAPID_PUBLIC_KEY:'B'+'a'.repeat(86),
+    VAPID_PRIVATE_KEY:'a'.repeat(43),VAPID_SUBJECT:'mailto:fixture@example.org'})
+  expect(await payload(await device(member,'enable'))).toBe(true)
+  expect(await payload(await device(member,'enable'))).toBe(true)
+  expect(await payload(await device(owner,'check'))).toBe(false)
+  const claim=async()=> (await pg.query<{device:string;watermark:string}>('select device,watermark::text from taskflow_org.claim_push()')).rows
+  expect(await claim()).toEqual([])
+  const parent=crypto.randomUUID()
+  const send=async(actor:string,body:string,reply:string|null=null)=>
+    expect((await request(actor,issue+'/comments','POST',{id:actor===member?parent:crypto.randomUUID(),body,parent:reply})).status).toBe(204)
+  await send(member,'Ready?')
+  await send(owner,'Yes',parent)
+  await send(owner,'@['+id+'] review this',parent)
+  await send(owner,'Other update')
+  expect((await history(member)).map(e=>e.kind).sort()).toEqual(['assignment','due','mention','priority','reply','status'])
+  expect((await history(owner)).map(e=>e.kind)).toEqual(['comment'])
+  expect((await request(member,feed+'/push/enable','POST',{endpoint:'https://evil.example/test'})).status).toBe(400)
+  const jobs=await claim()
+  expect(jobs).toHaveLength(1)
+  expect(await claim()).toEqual([])
+  await pg.query("select taskflow_org.finish_push($1,$2,'sent')",[jobs[0].device,jobs[0].watermark])
+  expect(await claim()).toEqual([])
+  await send(owner,'@['+id+'] please check')
+  await request(owner,project+'/members','PUT',{member:id,grant:false})
+  expect(await claim()).toEqual([])
+  expect(await payload(await device(member,'disable'))).toBe(false)
+  expect(await payload(await device(member,'check'))).toBe(false)
+  expect(await history(member)).toEqual([])
+  expect((await request(member,feed+'/read','POST',{ids:[entries[1].id]})).status).toBe(404)
+})
+
+it('revokes push only for the requesting member and workspace with explicit confirmation',async()=>{
+  const first=crypto.randomUUID(), second=crypto.randomUUID()
+  const owner='push_owner', member='push_member'
+  for(const id of [first,second]) await request(owner,'','POST',{id,name:'Push '+id.slice(0,6)})
+  const {code}=await payload<{code:string}>(await request(owner,'/'+first+'/invitations','POST',{email:member+'@example.org'}))
+  await request(member,'/redeem','POST',{code,confirm:true})
+  const path=(org:string)=>'/'+org+'/notifications'
+  const count=async(actor:string,org:string)=>payload(await request(actor,path(org)+'/settings'))
+  for(const [actor,org] of [[owner,first],[owner,first],[member,first],[owner,second]]){
+    const res=await app.request('/api/v1/organizations'+path(org)+'/push/enable',{
+      method:'POST',headers:{'test-user':actor,'Content-Type':'application/json'},
+      body:JSON.stringify({endpoint:'https://web.push.apple.com/'+crypto.randomUUID()}),
+    },{ORGANIZATIONS_ENABLED:'true',ISSUE_ALERTS_ENABLED:'true',VAPID_PUBLIC_KEY:'B'+'a'.repeat(86),
+      VAPID_PRIVATE_KEY:'a'.repeat(43),VAPID_SUBJECT:'mailto:fixture@example.org'})
+    expect(await payload(res)).toBe(true)
+  }
+  const disable=(actor:string,body:unknown)=>request(actor,path(first)+'/push/disable-all','POST',body)
+  expect((await disable('',{confirm:true})).status).toBe(401)
+  expect((await disable('outside',{confirm:true})).status).toBe(404)
+  expect((await disable(owner,{confirm:false})).status).toBe(400)
+  expect((await disable(owner,{confirm:true,actor:member})).status).toBe(400)
+  expect(await count(owner,first)).toEqual({muted:[],publicKey:null,deviceCount:2})
+  expect((await disable(owner,{confirm:true})).status).toBe(204)
+  expect(await count(owner,first)).toMatchObject({deviceCount:0})
+  expect(await count(owner,second)).toMatchObject({deviceCount:1})
+  expect(await count(member,first)).toMatchObject({deviceCount:1})
+})
+
+it('only sends a test to a registered workspace browser and limits repeated requests',async()=>{
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify'])
+  const env={
+    ORGANIZATIONS_ENABLED:'true', ISSUE_ALERTS_ENABLED:'true',
+    VAPID_PUBLIC_KEY:Buffer.from(await crypto.subtle.exportKey('raw',keys.publicKey)).toString('base64url'),
+    VAPID_PRIVATE_KEY:(await crypto.subtle.exportKey('jwk',keys.privateKey)).d,
+    VAPID_SUBJECT:'https://example.org/contact',
+  }
+  const owner='test_sender', org=crypto.randomUUID(), other=crypto.randomUUID()
+  for(const id of [org,other]) await request(owner,'','POST',{id,name:'Test '+id.slice(0,6)})
+  const endpoint='https://web.push.apple.com/'+crypto.randomUUID()
+  const push=(id:string,action:string,body:unknown={endpoint})=>app.request(
+    '/api/v1/organizations/'+id+'/notifications/push/'+action,{
+      method:'POST',headers:{'test-user':owner,'Content-Type':'application/json'},body:JSON.stringify(body),
+    },env)
+  const gateway=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(null,{status:201}))
+  try {
+    expect((await push(org,'test')).status).toBe(404)
+    expect((await push(org,'enable')).status).toBe(200)
+    expect((await push(other,'test')).status).toBe(404)
+    expect((await push(org,'test',{endpoint,actor:'another'})).status).toBe(400)
+    expect(gateway).not.toHaveBeenCalled()
+    expect(await payload(await push(org,'test'))).toEqual({accepted:true})
+    expect((await push(org,'test')).status).toBe(429)
+    expect(gateway).toHaveBeenCalledOnce()
+    expect(gateway.mock.calls[0][0]).toBe(endpoint)
+    expect(gateway.mock.calls[0][1]?.body).toBeUndefined()
+    expect(await payload(await request(owner,'/'+org+'/notifications'))).toEqual([])
+  } finally { gateway.mockRestore() }
+})
+
+it('numbers tickets once per workspace and restricts team grants to the owner',async()=>{
+  const org=crypto.randomUUID()
+  const path='/'+org
+  const project=path+'/projects/'+org
+  const call=(actor:string,url:string,body?:unknown)=>app.request('/api/v1/organizations'+path+url,
+    {method:body?'POST':'GET',headers:{'test-user':actor,'Content-Type':'application/json'},body:JSON.stringify(body)},
+    {ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true'})
+  await request('lead','','POST',{id:org,name:'Planning'})
+  const invite=await payload<{code:string}>(await request('lead',path+'/invitations','POST',{email:'engineer@example.org'}))
+  await request('engineer','/redeem','POST',{code:invite.code,confirm:true})
+  const {people}=await payload<{people:{id:string}[]}>(await request('lead',path))
+  const save={action:'save',name:'Engineering',members:[people[0].id]}
+  expect((await call('engineer','/teams',save)).status).toBe(403)
+  expect((await call('lead','/teams',{...save,members:[crypto.randomUUID()]})).status).toBe(404)
+  expect((await call('lead','/teams',save)).status).toBe(204)
+  const [{id,revision}]=await payload<{id:string;revision:number}[]>(await call('lead','/teams'))
+  const first={kind:'ticket',title:'New ticket',id:crypto.randomUUID()}
+  for(let i=0;i<2;i++)await request('lead',project+'/items','POST',first)
+  expect(await payload(await call('engineer','/overview'))).toEqual([])
+  const grant={action:'grant',id,revision,project:org}
+  expect((await call('engineer','/teams',grant)).status).toBe(404)
+  expect((await call('lead','/teams',grant)).status).toBe(204)
+  await request('engineer',project+'/items','POST',{...first,title:'Second ticket',id:crypto.randomUUID()})
+  expect(await payload(await call('engineer','/overview'))).toEqual([
+    expect.objectContaining({issueNumber:1,createdByMe:false}),expect.objectContaining({issueNumber:2,createdByMe:true})])
+  expect((await call('lead','/teams',{...save,existing:{id,revision},members:[]})).status).toBe(204)
+  expect((await call('lead','/teams',grant)).status).toBe(409)
+  expect((await call('lead','/teams',{action:'delete',id,revision:2})).status).toBe(204)
+})
+
+function workspaceCall(org:string,actor:string,url:string,method='GET',body?:unknown){
+  return app.request('/api/v1/organizations/'+org+url,{method,headers:{'test-user':actor,'Content-Type':'application/json'},body:JSON.stringify(body)},
+    {ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true'})
+}
+it('keeps named views inside their project and rejects duplicate names and foreign access',async()=>{
+  const org=crypto.randomUUID()
+  await request('publisher','','POST',{id:org,name:'Views'})
+  const url='/projects/'+org
+  const input={name:'Urgent',layout:{version:1,filters:{search:'',kind:'ticket',priority:'high',status:'',assignee:'',sprint:'',epic:'',sort:'Title'},board:true,grouped:false}}
+  expect((await workspaceCall(org,'publisher',url+'/views','POST',input)).status).toBe(204)
+  expect((await workspaceCall(org,'publisher',url+'/views','POST',{...input,name:'urgent'})).status).toBe(409)
+  const {views}=await payload<{views:{id:string}[]}>(await workspaceCall(org,'publisher',url))
+  expect(views).toMatchObject([input])
+  const path=url+'/views/'+views[0].id
+  expect((await workspaceCall(org,'outsider',path,'DELETE')).status).toBe(404)
+  expect((await workspaceCall(org,'publisher',path,'DELETE')).status).toBe(204)
+})
+it('protects project updates against stale revisions, invalid states and cross-project links',async()=>{
+  const org=crypto.randomUUID(), second=crypto.randomUUID(), ticket=crypto.randomUUID()
+  await request('lead','','POST',{id:org,name:'Launch'})
+  await request('lead','/'+org+'/projects','POST',{id:second,name:'Other project'})
+  const url='/projects/'+org
+  await request('lead','/'+org+url+'/items','POST',{id:ticket,kind:'ticket',title:'Improve editor'})
+  const input={id:crypto.randomUUID(),kind:'Release',state:'Planned',title:'Initial release',notes:'Notes',tickets:[ticket],date:null,revision:0}
+  const put=(project:string,data:unknown)=>workspaceCall(org,'lead','/projects/'+project+'/records','PUT',data)
+  expect((await put(second,input)).status).toBe(404)
+  expect((await put(org,{...input,state:'Accepted'})).status).toBe(400)
+  expect((await put(org,input)).status).toBe(204)
+  expect((await put(org,{...input,state:'Shipped',revision:1})).status).toBe(204)
+  expect((await put(org,{...input,revision:1})).status).toBe(409)
+  expect(await payload(await workspaceCall(org,'lead',url+'/records'))).toEqual([{...input,state:'Shipped',revision:2}])
+  expect((await workspaceCall(org,'outsider',url+'/records')).status).toBe(404)
+})
+it('archives only the last twenty prior workspace document versions',async()=>{
+  const org=crypto.randomUUID(), id=crypto.randomUUID()
+  await request('writer','','POST',{id:org,name:'Handbook'})
+  for(let revision=0;revision<22;revision++){
+    const result=await workspaceCall(org,'writer','/documents','PUT',{id,title:'Guide',body:'Draft '+revision,revision})
+    expect(result.ok).toBe(true)
+  }
+  const path='/documents/'+id+'/history'
+  expect((await workspaceCall(org,'outsider',path)).status).toBe(404)
+  const versions=await payload<{revision:number}[]>(await workspaceCall(org,'writer',path))
+  expect(versions.map(v=>v.revision)).toEqual(Array.from({length:20},(_,i)=>21-i))
+})
+
+it('counts first observed completions once and hides issue events from outsiders',async()=>{
+  const org=crypto.randomUUID(), id=crypto.randomUUID()
+  await request('reporter','','POST',{id:org,name:'Metrics'})
+  const url='/projects/'+org
+  await workspaceCall(org,'reporter',url+'/items','POST',{id,kind:'ticket',title:'Track work'})
+  for(const status of ['in_progress','done','todo','done']){
+    expect((await workspaceCall(org,'reporter',url+'/items/'+id,'PATCH',{status})).status).toBe(204)
+  }
+  const feed=await payload<import('../shared/schemas/project-record').ProjectActivity>(await workspaceCall(org,'reporter',url+'/activity'))
+  expect(feed.metrics).toMatchObject({completed:1,measured:1,points:0})
+  expect(feed.weeks).toEqual([...Array(7).fill({completed:0,points:0,measured:0,hours:null}),feed.metrics])
+  expect(feed.recent).toHaveLength(5)
+  expect(feed.recent[0]).toMatchObject({mine:true,after:'done',changed:['status']})
+  // Backdate only the first completion and start in the isolated fixture.
+  await pg.exec('reset role')
+  try {
+    await pg.query("update public.issue_events set at=at-interval '10 days' where item=$1 and revision<=3",[id])
+  } finally {await pg.exec('set role taskflow_runtime')}
+  const previous=await payload<import('../shared/schemas/project-record').ProjectActivity>(await workspaceCall(org,'reporter',url+'/activity'))
+  expect(previous.weeks[6]).toEqual(feed.metrics)
+  expect(previous.metrics.completed).toBe(0)
+  expect((await workspaceCall(org,'outsider',url+'/activity')).status).toBe(404)
+})
+
+it('creates a ticket with a template body and denies disabled project modules',async()=>{
+  const org=crypto.randomUUID()
+  await request('tester','','POST',{id:org,name:'Templates'})
+  const path='/'+org+'/projects/'+org
+  const input={id:crypto.randomUUID(),kind:'ticket',title:'Initial setup',description:'Test all clients'}
+  expect((await request('tester',path+'/items','POST',input)).status).toBe(204)
+  expect(await payload(await request('tester',path))).toMatchObject({items:[input]})
+  expect((await request('tester',path+'/records')).status).toBe(404)
+  expect((await request('tester',path+'/activity')).status).toBe(404)
+  expect(await payload(await request('tester','/'+org+'/teams'))).toBeNull()
+})
+
+it('isolates private spaces, allocates team references and revokes writes on guest downgrade',async()=>{
+  const org=crypto.randomUUID()
+  const path='/'+org
+  const call=(actor:string,url:string,body?:unknown)=>app.request('/api/v1/organizations'+path+url,
+    {method:body?url.endsWith('/rules')?'PUT':'POST':'GET',headers:{'test-user':actor,'Content-Type':'application/json'},body:JSON.stringify(body)},
+    {ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true',TEAM_SPACES_ENABLED:'true'})
+  await request('lead','','POST',{id:org,name:'Team tests'})
+  const invite=await payload<{code:string}>(await request('lead',path+'/invitations','POST',{email:'engineer@example.org'}))
+  await request('engineer','/redeem','POST',{code:invite.code,confirm:true})
+  const {people}=await payload<{people:{id:string}[]}>(await request('lead',path))
+  const members=[people[0].id]
+  const save={action:'save',name:'Engineering',members,space:{prefix:'ENG',private:true,guests:[]}}
+  expect((await call('lead','/teams',save)).status).toBe(204)
+  const [existing]=await payload<{id:string}[]>(await call('engineer','/spaces'))
+  const project='/projects/'+existing.id
+  const ticket=()=>({kind:'ticket',title:'New ticket',id:crypto.randomUUID()})
+  const assigned=ticket()
+  expect((await call('engineer',project+'/items',assigned)).status).toBeLessThan(300)
+  expect(await payload(await call('lead','/overview'))).toMatchObject([{issueKey:'ENG-1'}])
+  expect((await call('lead','/teams',{...save,name:'Design'})).status).toBe(409)
+  expect((await call('lead','/teams',{...save,name:'Design',space:{...save.space,prefix:'DES'}})).status).toBe(204)
+  const [design]=await payload<{id:string}[]>(await call('lead','/spaces'))
+  const rules='/spaces/'+design.id+'/rules'
+  const config={revision:0,names:{todo:'Design queue',in_progress:'In Progress',done:'Done'},labels:[{name:'UX',group:'Team'}],rule:null}
+  expect((await call('engineer',rules,config)).status).toBe(403)
+  expect((await call('lead',rules,config)).status).toBe(200)
+  expect((await call('lead',rules,config)).status).toBe(409)
+  expect(await payload(await call('engineer',rules))).toMatchObject({revision:1,names:config.names})
+  expect(await payload(await call('engineer','/spaces/'+existing.id+'/rules'))).toMatchObject({revision:0})
+  const backlog={...ticket(),backlog:true}
+  for(let i=0;i<2;i++)expect((await call('lead','/projects/'+design.id+'/items',backlog)).status).toBeLessThan(300)
+  expect(await payload(await call('engineer','/projects/'+design.id))).toMatchObject({items:[{issueKey:'DES-1',status:'backlog'}]})
+  expect((await call('outsider','/spaces/'+design.id+'/preview')).status).toBe(404)
+  expect((await request('lead',path+project+'/items','PATCH',{items:[{id:assigned.id,revision:1}],change:{assignee:members[0]}})).status).toBe(204)
+  expect((await call('lead','/teams',{...save,name:'Engineering renamed',existing:{id:existing.id,revision:1}})).status).toBe(204)
+  expect(await payload(await call('lead',project))).toMatchObject({items:[{assignee:members[0]}]})
+  const update={...save,existing:{id:existing.id,revision:2},members:[]}
+  expect((await call('lead','/teams',update)).status).toBe(204)
+  expect(await payload(await call('lead',project))).toMatchObject({items:[{assignee:null}]})
+  expect(await payload(await call('engineer','/spaces'))).toEqual([{id:design.id,name:'Design',prefix:'DES',editor:true}])
+  expect((await call('engineer','/spaces/'+existing.id+'/preview')).status).toBe(404)
+  expect((await call('lead','/teams',{...update,existing:{...update.existing,revision:3},space:{...save.space,guests:members}})).status).toBe(204)
+  expect(await payload(await call('engineer','/spaces/'+existing.id+'/preview'))).toMatchObject([{number:1}])
+  expect((await call('engineer',project+'/items',ticket())).status).toBe(404)
+  const signals=async()=>{
+    await pg.exec('reset role')
+    try {
+      return (await pg.query("select 1 from realtime.notifications where event='project' and topic=$1 and private and payload='{}'::jsonb",['taskflow:inbox:'+org+':engineer'])).rows.length
+    } finally { await pg.exec('set role taskflow_runtime') }
+  }
+  for(const revision of [4,6]){
+    const before=await signals()
+    expect((await call('lead','/teams',{...update,existing:{id:existing.id,revision}})).status).toBe(204)
+    expect(await signals()).toBe(before+1)
+    expect((await call('engineer','/spaces/'+existing.id+'/preview')).status).toBe(404)
+    expect((await call('engineer',project)).status).toBe(404)
+    expect((await call('lead',project+'/items',ticket())).ok).toBe(true)
+    expect(await signals()).toBe(before+1)
+    if(revision===4){
+      expect((await call('lead','/teams',{...update,existing:{id:existing.id,revision:5},space:{...save.space,private:false}})).status).toBe(204)
+      expect((await call('engineer','/spaces/'+existing.id+'/preview')).ok).toBe(true)
+    }
+  }
+})
+
+it('limits workflow managers to their team and filters contributions by both memberships',async()=>{
+  const org=crypto.randomUUID()
+  const path='/'+org
+  const call=(actor:string,url:string,body?:unknown,method?:string)=>app.request('/api/v1/organizations'+path+url,
+    {method:method??(body?url.includes('/items/')?'PATCH':url.endsWith('/rules')?'PUT':'POST':'GET'),headers:{'test-user':actor,'Content-Type':'application/json'},body:JSON.stringify(body)},
+    {ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true',TEAM_SPACES_ENABLED:'true'})
+  await request('lead','','POST',{id:org,name:'Team tests'})
+  const invite=await payload<{code:string}>(await request('lead',path+'/invitations','POST',{email:'engineer@example.org'}))
+  await request('engineer','/redeem','POST',{code:invite.code,confirm:true})
+  const {people}=await payload<{people:{id:string}[]}>(await request('lead',path))
+  const members=[people[0].id]
+  const save={action:'save',name:'Engineering',members,space:{prefix:'ENG',private:true,guests:[]}}
+  const manager={...save,space:{...save.space,managers:members}}
+  expect((await call('lead','/teams',{...manager,members:[]})).status).toBe(404)
+  expect((await call('lead','/teams',manager)).status).toBe(204)
+  expect((await call('lead','/teams',{...save,name:'Design',space:{...save.space,prefix:'DES'}})).status).toBe(204)
+  const [design,eng]=await payload<{id:string}[]>(await call('lead','/spaces'))
+  const config={requireResolved:true,revision:0,names:{todo:'Queue',in_progress:'Doing',done:'Done'},labels:[],rule:null}
+  const rules='/spaces/'+eng.id+'/rules'
+  expect((await call('engineer',rules,config)).status).toBe(200)
+  expect((await call('engineer','/spaces/'+design.id+'/rules',config)).status).toBe(403)
+  const general='/projects/'+org
+  expect((await request('lead',path+general+'/members','PUT',{member:members[0],grant:true})).status).toBe(204)
+  for(const team of [eng,design]){
+    const ticket={kind:'ticket',title:'Team ticket',id:crypto.randomUUID()}
+    const url='/projects/'+team.id+'/items'
+    expect((await call('lead',url,ticket)).status).toBeLessThan(300)
+    const edit={title:ticket.title,description:'',priority:'medium',points:null,startDate:null,dueDate:null,status:'todo',assignee:null,labels:[],revision:1,linkedProject:org}
+    const item=url+'/'+ticket.id
+    expect((await call('engineer',item,edit)).status).toBe(403)
+    expect((await call('lead',item,{...edit,linkedProject:design.id})).status).toBe(404)
+    expect((await call('lead',item,edit)).status).toBe(204)
+    expect((await call('lead',item,{...edit,linkedProject:null})).status).toBe(409)
+  }
+  expect(await payload(await call('engineer',general))).toMatchObject({contributions:[{key:'DES-1'},{key:'ENG-1'}]})
+  const project='/projects/'+eng.id
+  const {items:[parent]}=await payload<{items:{id:string;revision:number}[]}>(await call('lead',project))
+  const child={id:crypto.randomUUID(),kind:'ticket',title:'Check output'}
+  const url=project+'/items'
+  await call('lead',url,child)
+  const edit={title:child.title,description:'',priority:'medium',points:null,startDate:null,dueDate:null,status:'todo',assignee:null,labels:[],revision:1,parentId:parent.id}
+  expect((await call('lead',url+'/'+child.id,edit)).status).toBe(204)
+  const finish={status:'done',revision:parent.revision}
+  expect((await call('lead',url+'/'+parent.id,finish)).status).toBe(409)
+  const batch={items:[{id:parent.id,revision:parent.revision}],change:{status:'done'}}
+  expect((await call('lead',url,batch,'PATCH')).status).toBe(409)
+  batch.items.push({id:child.id,revision:2})
+  expect((await call('lead',url,batch,'PATCH')).status).toBe(204)
+  expect((await call('lead','/teams',{...save,existing:{id:eng.id,revision:1},members:[],space:{...save.space,guests:members}})).status).toBe(204)
+  expect(await payload(await call('engineer',general))).toMatchObject({contributions:[{key:'DES-1'}]})
+  expect((await call('lead','/teams',{...save,existing:{id:eng.id,revision:2}})).status).toBe(204)
+  expect((await call('engineer',rules,{...config,revision:1})).status).toBe(403)
+})
+
+it('scopes lanes to the team and only links open duplicates inside that team',async()=>{
+  const org=crypto.randomUUID()
+  await request('planner','','POST',{id:org,name:'Product'})
+  const call=(path:string,method='GET',body?:unknown)=>app.request('/api/v1/organizations/'+org+path,
+    {method,headers:{'test-user':'planner','Content-Type':'application/json'},body:JSON.stringify(body)},
+    {ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true',TEAM_SPACES_ENABLED:'true'})
+  await call('/teams','POST',{action:'save',name:'Testing',members:[],space:{prefix:'QA',private:true,guests:[]}})
+  const [team]=await payload<{id:string}[]>(await call('/spaces'))
+  const path='/projects/'+team.id
+  const rules='/spaces/'+team.id+'/rules'
+  const lane=crypto.randomUUID()
+  const config={revision:0,names:{todo:'Queue',in_progress:'Doing',done:'Done'},labels:[],rule:null,
+    lanes:[{id:lane,name:'Testing',base:'in_review',color:'sky'}]}
+  expect((await call(rules,'PUT',config)).status).toBe(200)
+  const [source,target,foreign]=Array.from({length:3},()=>crypto.randomUUID())
+  for(const id of [source,target,foreign]){
+    expect((await call((id===foreign?'/projects/'+org:path)+'/items','POST',{id,title:'Review item',kind:'ticket'})).status).toBe(204)
+  }
+  const url=path+'/items/'+source
+  expect((await call(url,'PATCH',{status:'done',lane,revision:1})).status).toBe(409)
+  expect((await call(path+'/items','PATCH',{items:[{id:source,revision:1}],change:{status:'in_review',lane}})).status).toBe(204)
+  expect((await call(rules,'PUT',{...config,revision:1,lanes:[]})).status).toBe(409)
+  const duplicate=(id:string)=>call(url+'/duplicate','PUT',{target:id,revision:2})
+  expect((await duplicate(foreign)).status).toBe(404)
+  expect((await duplicate(source)).status).toBe(409)
+  expect((await duplicate(target)).status).toBe(204)
+  const read=async()=>(await payload<{items:{id:string}[]}>(await call(path))).items.find(i=>i.id===source)
+  expect(await read()).toMatchObject({duplicateOf:target,lane:null,status:'cancelled'})
+  expect((await call(url,'PATCH',{status:'todo',revision:3})).status).toBe(204)
+  expect(await read()).toMatchObject({duplicateOf:null,status:'todo'})
+})
+
+it('closes a cycle only with a current revision and complete rollover selection',async()=>{
+  const org=crypto.randomUUID()
+  await request('planner','','POST',{id:org,name:'Studio'})
+  const path='/'+org+'/projects/'+org
+  const [source,target,...tickets]=Array.from({length:4},()=>crypto.randomUUID())
+  for(const id of [source,target,...tickets]){
+    await request('planner',path+'/items','POST',{id,title:'Cycle work',kind:tickets.includes(id)?'ticket':'sprint'})
+    if(tickets.includes(id))await request('planner',path+'/assignment','PUT',{ticket:id,field:'sprint',target:source})
+  }
+  const close=(ids:string[],closeRevision:number)=>request('planner',path+'/rollover','PUT',{source,target,tickets:ids,closeRevision})
+  expect((await close(tickets.slice(1),1)).status).toBe(409)
+  expect((await close(tickets,2)).status).toBe(409)
+  expect((await close(tickets,1)).status).toBe(204)
+  const {items}=await payload<{items:unknown[]}>(await request('planner',path))
+  expect(items).toContainEqual(expect.objectContaining({id:source,status:'done'}))
+  for(const id of tickets)expect(items).toContainEqual(expect.objectContaining({id,sprint:target}))
+})
+
+it('limits content searches to the authenticated workspace and treats wildcards literally',async()=>{
+  const id=crypto.randomUUID()
+  const other=crypto.randomUUID()
+  for(const org of [id,other]) await request('searcher','','POST',{id:org,name:'Search '+org.slice(0,6)})
+  const find=(text:string,user='searcher',org=id)=>request(user,'/'+org+'/search','POST',{text})
+  expect((await find('foo','')).status).toBe(401)
+  expect((await find('foo','outside')).status).toBe(404)
+  for(const text of [' ','x','x'.repeat(101),'x\0y'])expect((await find(text)).status).toBe(400)
+  const doc={id:crypto.randomUUID(),title:'Engineering',body:'a'.repeat(500)+'50%_OFF',revision:0}
+  expect((await request('searcher','/'+id+'/documents','PUT',doc)).ok).toBe(true)
+  expect(await payload(await find('%_off'))).toMatchObject({documents:[{id:doc.id,excerpt:'a'.repeat(34)+'50%_OFF'}]})
+  expect(await payload(await find('%%'))).toMatchObject({documents:[]})
+  expect(await payload(await find('off','searcher',other))).toMatchObject({documents:[]})
+})
+
+const schedulerEnv={ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true',TEAM_SPACES_ENABLED:'true',PROJECT_SCHEDULES_ENABLED:'true'}
+const tick=()=>dispatchSchedules(schedulerEnv,()=>({db:db as unknown as TaskDatabase,close:async()=>{}}))
+async function scheduleFixture(){
+  const org=crypto.randomUUID()
+  const actor='scheduler-'+org
+  await request(actor,'','POST',{id:org,name:'Scheduled work'})
+  const path='/'+org+'/projects/'+org
+  const call=(method='GET',body?:unknown,who=actor,suffix='')=>app.request('/api/v1/organizations'+path+'/schedules'+suffix,
+    {method,headers:{'test-user':who,'Content-Type':'application/json'},body:JSON.stringify(body)},schedulerEnv)
+  const today=new Date().toISOString().slice(0,10)
+  const input={id:crypto.randomUUID(),kind:'ticket',title:'Check alerts',interval:7,next:today}
+  return {actor,path,call,today,input}
+}
+
+it('gates schedules, rejects spoofed owners and creates each due issue once',async()=>{
+  const {actor,path,call,input,today}=await scheduleFixture()
+  expect((await request(actor,path+'/schedules')).status).toBe(404)
+  expect((await call('POST',input,'outsider')).status).toBe(404)
+  expect((await call('POST',{...input,actor})).status).toBe(400)
+  expect((await call('POST',{...input,next:shiftDay(today,-1)})).status).toBe(400)
+  expect((await call('POST',input)).status).toBe(204)
+  expect((await call('POST',input)).status).toBe(409)
+  await pg.exec('reset role')
+  try{await pg.query('update project_schedules set next_date=$1 where id=$2',[shiftDay(today,-28),input.id])}
+  finally{await pg.exec('set role taskflow_runtime')}
+  await tick()
+  await tick()
+  const [row]=await payload<Schedule[]>(await call())
+  expect(row.next).toBe(shiftDay(today,7))
+  expect(row.history).toHaveLength(1)
+  expect((await payload<{items:unknown[]}>(await request(actor,path))).items).toMatchObject([{id:row.previous,title:input.title+' · '+today}])
+  expect((await call('DELETE',undefined,'outsider','/'+input.id)).status).toBe(404)
+  expect((await call('DELETE',undefined,actor,'/'+input.id)).status).toBe(204)
+  expect(await payload(await call())).toEqual([])
+})
+
+it('rolls only unfinished tickets from the previous scheduled sprint and records progress',async()=>{
+  const {actor,path,call,input,today}=await scheduleFixture()
+  const cycle={...input,kind:'sprint'}
+  expect((await call('POST',{...cycle,interval:1})).status).toBe(400)
+  expect((await call('POST',cycle)).status).toBe(204)
+  expect((await call('POST',{...cycle,id:crypto.randomUUID()})).status).toBe(409)
+  await tick()
+  const [first]=await payload<Schedule[]>(await call())
+  for(const status of ['todo','done','cancelled']){
+    const id=crypto.randomUUID()
+    await request(actor,path+'/items','POST',{id,kind:'ticket',title:status})
+    await request(actor,path+'/assignment','PUT',{ticket:id,field:'sprint',target:first.previous})
+    if(status!=='todo')expect((await request(actor,path+'/items/'+id,'PATCH',{status,revision:1})).status).toBe(204)
+  }
+  // Advance the fixture schedule only, inside this in-memory test database.
+  await pg.exec('reset role')
+  try{await pg.query('update project_schedules set next_date=$1 where id=$2',[today,input.id])}
+  finally{await pg.exec('set role taskflow_runtime')}
+  await tick()
+  const [second]=await payload<Schedule[]>(await call())
+  expect(second.history[0]).toMatchObject({moved:1,completed:1})
+  const {items}=await payload<{items:unknown[]}>(await request(actor,path))
+  expect(items).toContainEqual(expect.objectContaining({id:first.previous,status:'done'}))
+  expect(items).toContainEqual(expect.objectContaining({id:second.previous,startDate:today,dueDate:shiftDay(today,6)}))
+  expect(items).toContainEqual(expect.objectContaining({title:'todo',sprint:second.previous}))
+})
+
+it('allows a single project lead record and validates initiative editors',async()=>{
+  const org=crypto.randomUUID()
+  await request('director','','POST',{id:org,name:'Outcomes'})
+  const put=(body:unknown)=>workspaceCall(org,'director','/projects/'+org+'/records','PUT',body)
+  const input={id:crypto.randomUUID(),title:'Project lead',kind:'Leadership',state:'Assigned',lead:'owner',revision:0,date:null,notes:'',tickets:[]}
+  expect((await put(input)).ok).toBe(true)
+  expect((await put({...input,id:crypto.randomUUID()})).status).toBe(409)
+  const initiative={...input,id:crypto.randomUUID(),title:'Launch plan',kind:'Initiative',state:'Planned'}
+  expect((await put({...initiative,lead:crypto.randomUUID()})).status).toBe(400)
+  expect((await put(initiative)).ok).toBe(true)
+})
+
+it('rolls back issue creation when saving the schedule cursor fails and safely retries',async()=>{
+  const {call,input,actor,path}=await scheduleFixture()
+  expect((await call('POST',input)).status).toBe(204)
+  await pg.exec('reset role; revoke update(next_date) on project_schedules from taskflow_runtime; set role taskflow_runtime')
+  try{
+    await expect(tick()).rejects.toThrow('Some project schedules could not run')
+    expect((await payload<{items:unknown[]}>(await request(actor,path))).items).toEqual([])
+    expect((await payload<Schedule[]>(await call()))[0].history).toEqual([])
+  }finally{
+    await pg.exec('reset role; grant update(next_date) on project_schedules to taskflow_runtime; set role taskflow_runtime')
+  }
+  await tick()
+  expect((await payload<Schedule[]>(await call()))[0].history).toHaveLength(1)
+})
+
+it('scopes HTTP MCP discovery and read tools to the authenticated project',async()=>{
+  const org=crypto.randomUUID()
+  const path='/'+org+'/projects/'+org
+  const id=crypto.randomUUID()
+  await request('planner','','POST',{id:org,name:'Planning'})
+  expect((await request('planner',path+'/items','POST',{id,kind:'ticket',title:'Build search'})).status).toBe(204)
+  const rpc=(method:string,params={},actor='planner')=>request(actor,path+'/mcp','POST',{jsonrpc:'2.0',id:1,method,params})
+  expect((await rpc('tools/list',{},'')).status).toBe(401)
+  const crossOrigin = await app.request('/api/v1/organizations'+path+'/mcp',{
+    method:'POST',headers:{'test-user':'planner',Origin:'https://untrusted.example'},
+  },{ORGANIZATIONS_ENABLED:'true'})
+  expect(crossOrigin.status).toBe(403)
+  expect((await rpc('tools/list',{},'outsider')).status).toBe(404)
+  expect((await request('planner',path+'/mcp')).status).toBe(405)
+  expect(await (await rpc('initialize',{protocolVersion:'2025-06-18'})).json()).toMatchObject({result:{protocolVersion:'2025-06-18'}})
+  expect((await request('planner',path+'/mcp','POST',{jsonrpc:'2.0',method:'notifications/initialized'})).status).toBe(202)
+  const list=await (await rpc('tools/list')).text()
+  expect(list).toContain('get_project_plan')
+  expect(list).not.toContain('create_issue')
+  const call=(name:string,args={})=>rpc('tools/call',{name,arguments:args})
+  expect(await (await call('list_project_work',{query:'SEARCH'})).text()).toContain(id)
+  expect(await (await call('list_project_work',{resolution:'clear'})).text()).toContain(id)
+  expect(await (await call('list_project_work',{resolution:'blocked'})).text()).not.toContain(id)
+  expect(await (await call('get_project_item',{id})).text()).toContain('Build search')
+  expect(await (await call('get_project_item',{id:crypto.randomUUID()})).json()).toMatchObject({result:{isError:true}})
+  expect(await (await call('get_project_plan')).text()).toContain('counts')
+  for(const response of [await call('create_issue'),await call('list_project_work',{projectId:org})]){
+    expect(await response.json()).toMatchObject({error:{code:-32602}})
+  }
+})
+
+it('shares intake decisions under project access and rolls back stale selections',async()=>{
+  const org=crypto.randomUUID()
+  const path='/'+org+'/projects/'+org
+  const id=crypto.randomUUID()
+  const actor='intake-owner'
+  await request(actor,'','POST',{id:org,name:'Intake'})
+  await request(actor,path+'/items','POST',{id,kind:'ticket',title:'Review intake'})
+  const env={...schedulerEnv,ISSUE_INTAKE_ENABLED:'true'}
+  const api=async(url:string,body?:unknown,user=actor)=>app.request('/api/v1/organizations'+url,{
+    method:body?'PATCH':'GET',headers:{'test-user':user,'Content-Type':'application/json'},body:JSON.stringify(body),
+  },env)
+  const list=()=>api('/'+org+'/overview').then(res=>payload<{revision:number;snoozedUntil:string|null}[]>(res))
+  const patch=(revision:number,triage:string)=>({items:[{id,revision}],change:{triage}})
+  const initial=(await list())[0].revision
+  const accept=patch(initial,'accept')
+  expect((await request(actor,path+'/items','PATCH',accept)).status).toBe(404)
+  expect((await api(path+'/items',accept,'outsider')).status).toBe(404)
+  expect((await api(path+'/items',patch(initial,'unknown'))).status).toBe(400)
+  expect((await api(path+'/items',{...accept,items:[...accept.items,{id:crypto.randomUUID(),revision:1}]})).status).toBe(409)
+  expect((await api(path+'/items',accept)).status).toBe(204)
+  expect((await api(path+'/items',accept)).status).toBe(409)
+  expect(await list()).toMatchObject([{triageAccepted:true,snoozedUntil:null,assignee:null,status:'todo'}])
+  expect(await payload(await api(path))).toMatchObject({items:[{triageAccepted:true}]})
+  expect((await api(path+'/items',patch(initial+1,'snooze'))).status).toBe(204)
+  const [row]=await list()
+  expect(row).toMatchObject({triageAccepted:false})
+  expect(Math.abs(Date.parse(row.snoozedUntil!)-Date.now()-86400000)).toBeLessThan(30000)
+  expect((await api(path+'/items',patch(initial+2,'restore'))).status).toBe(204)
+  expect(await list()).toMatchObject([{triageAccepted:false,snoozedUntil:null}])
+  expect((await api(path+'/items',{items:[{id,revision:initial+3}],change:{assignee:'owner'}})).status).toBe(204)
+  expect((await api(path+'/items',patch(initial+4,'snooze'))).status).toBe(409)
+})
+
+it('restricts append-only metadata to the workspace owner',async()=>{
+  const id=crypto.randomUUID()
+  await request('audit-owner','','POST',{id,name:'Confidential name'})
+  const read=(actor:string)=>app.request('/api/v1/organizations/'+id+'/audit',
+    {headers:{'test-user':actor}},{ORGANIZATIONS_ENABLED:'true',WORKSPACE_EVENTS_ENABLED:'true'})
+  const events=await payload<{operation:string}[]>(await read('audit-owner'))
+  expect(events).toContainEqual(expect.objectContaining({operation:'INSERT',resource:'organizations'}))
+  expect(JSON.stringify(events)).not.toContain('Confidential name')
+  expect((await read('outsider')).status).toBe(404)
+  expect((await pg.query('select * from workspace_audit')).rows).toHaveLength(0)
+  await expect(pg.exec('delete from workspace_audit')).rejects.toThrow()
+})
+
+it('records a subscription check once and only for the linked mode',async()=>{
+  const id=crypto.randomUUID()
+  await request('billing-owner','','POST',{id,name:'Receipt scope'})
+  await pg.exec('reset role')
+  try {
+    await pg.query("insert into organization_billing(org_id,mode,subscription) values ($1,'test','sub_receiptTest')",[id])
+  }finally{await pg.exec('set role taskflow_runtime')}
+  for(const mode of ['live','test','test']){
+    await pg.query("select public.record_subscription_check($1,'sub_receiptTest','digest','active',1,123::bigint)",[mode])
+  }
+  await expect(pg.query('select * from billing_receipts')).rejects.toThrow()
+  await pg.exec('reset role')
+  try {
+    expect((await pg.query('select mode from billing_receipts where org_id=$1',[id])).rows).toEqual([{mode:'test'}])
+  }finally{await pg.exec('set role taskflow_runtime')}
+})
+
+it('refreshes only the owner and editors for private issue writes with content-free broadcasts', async () => {
+  const id = crypto.randomUUID()
+  const path = '/' + id + '/projects/' + id
+  await request('lead', '', 'POST', { id, name: 'Private sync' })
+  for (const user of ['dev', 'observer']) {
+    const { code } = await payload<{code:string}>(await request('lead', '/' + id + '/invitations', 'POST', { email: user + '@example.org' }))
+    expect((await request(user, '/redeem', 'POST', { code, confirm: true })).ok).toBe(true)
+    if (user === 'dev') {
+      const { people } = await payload<{people:{id:string}[]}>(await request('lead', '/' + id))
+      await request('lead', path + '/members', 'PUT', {member: people[0].id, grant: true})
+    }
+  }
+  const prefix = 'taskflow:inbox:' + id + ':'
+  async function signals() {
+    await pg.exec('reset role')
+    try {
+      return (await pg.query<{topic:string}>("select * from realtime.notifications where topic like $1 and event='project' order by topic", [prefix + '%'])).rows
+    } finally { await pg.exec('set role taskflow_runtime') }
+  }
+  const before = (await signals()).length
+  expect((await request('dev', path + '/items', 'POST', { id: crypto.randomUUID(), kind: 'ticket', title: 'Private issue' })).ok).toBe(true)
+  const events = await signals()
+  expect(events.length).toBeGreaterThan(before)
+  expect(new Set(events.map(row => row.topic))).toEqual(new Set([prefix + 'lead', prefix + 'dev']))
+  for (const row of events) expect(row).toMatchObject({payload:{}, private:true})
+})
+
+it('routes once to an editable team and protects owner routes from guests and delegated managers',async()=>{
+  const org=crypto.randomUUID()
+  const root='/'+org
+  const call=(user:string,path:string,body?:unknown)=>app.request('/api/v1/organizations'+root+path,{
+    method:body?path.endsWith('/rules')?'PUT':'POST':'GET',
+    headers:{'test-user':user,'Content-Type':'application/json'},body:JSON.stringify(body),
+  },{ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',WORKSPACE_TEAMS_ENABLED:'true',TEAM_SPACES_ENABLED:'true'})
+  await request('lead','','POST',{id:org,name:'Route test'})
+  const {code}=await payload<{code:string}>(await request('lead',root+'/invitations','POST',{email:'router@example.org'}))
+  await request('router','/redeem','POST',{code,confirm:true})
+  const {people}=await payload<{people:{id:string}[]}>(await request('lead',root))
+  const members=[people[0].id]
+  for(const prefix of ['APP','OPS','SEC']){
+    const restricted=prefix==='SEC'
+    expect((await call('lead','/teams',{action:'save',name:prefix,members:restricted?[]:members,
+      space:{prefix,private:true,guests:restricted?members:[],managers:prefix==='APP'?members:[]}})).status).toBe(204)
+  }
+  const [appTeam,ops,sec]=await payload<{id:string}[]>(await call('lead','/spaces'))
+  const rules='/spaces/'+appTeam.id+'/rules'
+  const config={revision:0,names:{todo:'Queue',in_progress:'Doing',done:'Done'},labels:[],rule:null}
+  const route={field:'title',value:'outage',destination:ops.id}
+  const routes=[{field:'label',value:'Risk',destination:sec.id},route]
+  for(const destination of [org,appTeam.id,crypto.randomUUID()])
+    expect((await call('lead',rules,{...config,routes:[{...route,destination}]})).status).toBe(400)
+  expect((await call('lead',rules,{...config,routes})).status).toBe(200)
+  expect((await call('router',rules,{...config,revision:1,routes:[]})).status).toBe(403)
+  expect(await payload(await call('router',rules,{...config,revision:1}))).not.toHaveProperty('routes')
+  expect(await payload(await call('lead',rules))).toMatchObject({routes})
+  const source='/projects/'+appTeam.id
+  const target='/projects/'+ops.id
+  expect(await payload(await call('router',source))).toMatchObject({rules:{routes:[route]}})
+  expect((await call('lead','/spaces/'+ops.id+'/rules',{...config,rule:{contains:'outage',priority:'high'},
+    routes:[{...route,destination:appTeam.id}]})).status).toBe(200)
+  const ticket={kind:'ticket',title:'API OUTAGE',id:crypto.randomUUID(),labels:['risk'],description:'Details',backlog:true}
+  for(const expectedTeam of [undefined,sec.id])
+    expect((await call('router',source+'/items',{...ticket,expectedTeam})).status).toBe(409)
+  for(let i=0;i<2;i++)
+    expect((await call('router',source+'/items',{...ticket,expectedTeam:ops.id})).status).toBe(204)
+  expect(await payload(await call('lead',source))).toMatchObject({items:[]})
+  expect(await payload(await call('lead',target))).toMatchObject({items:[{id:ticket.id,issueKey:'OPS-1',priority:'high',description:'Details',status:'backlog'}]})
+  expect(await payload(await call('router',target+'/issues?search=ops-1&status=backlog'))).toMatchObject({
+    items:[{id:ticket.id,issueKey:'OPS-1'}],next:null,
+  })
+  expect((await call('router','/projects/'+sec.id+'/issues?search=sec-1')).status).toBe(404)
+  expect((await call('lead',source+'/items',{...ticket,id:crypto.randomUUID(),expectedTeam:sec.id})).status).toBe(204)
+  expect(await payload(await call('lead','/projects/'+sec.id))).toMatchObject({items:[{issueKey:'SEC-1'}]})
+})
+
+it('pages authorized tickets in stable ID order and excludes other work kinds',async()=>{
+  const org=crypto.randomUUID(),path='/'+org+'/projects/'+org
+  await request('pager','','POST',{id:org,name:'Pagination'})
+  const ids=[crypto.randomUUID(),crypto.randomUUID()].sort()
+  for(const [id,kind] of [[ids[1],'ticket'],[crypto.randomUUID(),'epic'],[ids[0],'ticket']])
+    expect((await request('pager',path+'/items','POST',{id,kind,title:'Same title'})).status).toBe(204)
+  const url=path+'/issues?limit=1'
+  expect(await payload(await request('pager',url))).toMatchObject({items:[{id:ids[0]}],next:ids[0]})
+  expect(await payload(await request('pager',url+'&after='+ids[0]))).toMatchObject({items:[{id:ids[1]}],next:null})
+  expect(await payload(await request('pager',url+'&search=sAmE&status=todo&priority=medium')))
+    .toMatchObject({items:[{id:ids[0]}],next:ids[0]})
+  for(const filter of ['search=%25','status=done','priority=low'])
+    expect(await payload(await request('pager',url+'&'+filter))).toEqual({items:[],next:null})
+  expect((await request('pager',url+'&status=invalid')).status).toBe(400)
+  expect((await request('pager',url+'&after=invalid')).status).toBe(400)
+  expect((await request('outside',url)).status).toBe(404)
 })

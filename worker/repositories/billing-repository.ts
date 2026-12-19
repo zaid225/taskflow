@@ -2,6 +2,14 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { TaskTransaction } from '../db/authenticated-transaction'
 import { organizationBilling as billing, orgProjects, projectWork } from '../db/schema'
 
+import type {TaskDatabase} from '../db/client'
+import type {Subscription} from '../services/razorpay'
+
+export function recordCheck(db:TaskDatabase,mode:string,digest:string,sub:Subscription) {
+  return db.execute(sql`select public.record_subscription_check(${mode},${sub.id},${digest},
+    ${sub.status},${sub.paid_count}::integer,${sub.current_end}::bigint)`)
+}
+
 export function billingRepository(tx:TaskTransaction, orgId:string, mode:string, advanced=false) {
   const scope = and(eq(billing.orgId,orgId),eq(billing.mode,mode))
   return {

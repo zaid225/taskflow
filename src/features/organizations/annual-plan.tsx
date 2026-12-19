@@ -1,5 +1,5 @@
 import { downloadInvoices } from './invoice-export'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { ExternalLink, RefreshCw } from 'lucide-react'
@@ -21,6 +21,17 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
     onError:()=>{setConfirm(null);void query.refetch()},
   })
   const data=query.isSuccess?query.data:undefined
+  const [watching,setWatching]=useState(false)
+  const {refetch}=query
+  const waiting=watching && (data?.status==='created' || data?.status==='authenticated')
+  useEffect(()=>{
+    if(!waiting) return
+    const interval=window.setInterval(()=>{
+      if(document.visibilityState==='visible') void refetch({cancelRefetch:false})
+    },10000)
+    const timeout=window.setTimeout(()=>setWatching(false),120000)
+    return ()=>{window.clearInterval(interval);window.clearTimeout(timeout)}
+  },[waiting,refetch])
   const busy=mutate.isPending || query.isFetching
   const canStart=data && !data.report && ['free','expired','completed','cancelled'].includes(data.status)
   const price='₹'+annualPaise/100
@@ -49,10 +60,11 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
       <p role="status">Subscription status · {data.status}{data.stopping && ' · Renewal stopped'}</p>
       {data.end && <p>Current period ends {new Date(data.end*1000).toLocaleDateString()}.</p>}
       {data.checkout && <>
-        <Button asChild><a href={data.checkout} target="_blank" rel="noopener noreferrer">Continue on Razorpay <ExternalLink/></a></Button>
-        <p>After checkout, return here and select Check status. Access starts after payment verification.</p>
+        <Button asChild><a onClick={()=>setWatching(true)} href={data.checkout} target="_blank" rel="noopener noreferrer">Continue on Razorpay <ExternalLink/></a></Button>
+        <p>Return here after checkout. Access starts after payment verification.</p>
       </>}
       {data.status==='created' && !data.checkout && <p>Checkout link unavailable. Check status before retrying.</p>}
+      {waiting && <p role="status">Checking for payment for up to two minutes. Use Check status later if needed.</p>}
       {data.status==='authenticated' && <p>Authorization received. Waiting for the first paid cycle.</p>}
       {['paused','pending','halted'].includes(data.status) && <p>Check your Razorpay payment notifications or contact the billing administrator.</p>}
       {!confirm && canStart && <Button disabled={busy} onClick={()=>setConfirm('subscribe')}>Review subscription</Button>}
@@ -65,7 +77,7 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
           <Button variant="ghost" disabled={busy} onClick={()=>setConfirm(null)}>Go back</Button>
         </div>
       </div>}
-      {data.status!=='free' && <InvoiceHistory org={org} userId={userId}/>}
+      {data.status!=='free' && <InvoiceHistory key={data.status} org={org} userId={userId}/>}
       {data.report && <section className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Project health</h3>
         {!data.report.length && <p>Create a project to see its first report.</p>}

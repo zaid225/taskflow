@@ -1,5 +1,7 @@
 # TaskFlow
 
+See [integration activation](docs/integration-activation.md) for private teams, audit logs, document co-editing and provider setup.
+
 TaskFlow is a responsive task manager with a dashboard, a searchable task list, and a Kanban board. It supports task creation, editing, completion, deletion, due dates, priority and status filters, and persistent board ordering. Accounts can save a TaskFlow display name.
 
 ## Stack and architecture
@@ -7,6 +9,8 @@ TaskFlow is a responsive task manager with a dashboard, a searchable task list, 
 React, TypeScript, Vite, React Router, Tailwind CSS, shadcn/ui, and TanStack Query power the frontend. Custom Clerk screens support email/password, signup verification, password recovery, and Google sign-in. One Cloudflare Worker serves the SPA and the same-origin Hono API. Drizzle and node-postgres connect to Supabase PostgreSQL. Hosted database access uses a Hyperdrive binding. The API verifies Clerk sessions and PostgreSQL row-level security scopes records to the verified user.
 
 ## Local setup
+
+See the [third-party setup guide and proposed plans](docs/third-party-setup.md) for provider settings, feature prerequisites and testing. Preserve any existing local configuration when following the fresh install steps below.
 
 1. Run `npm ci`.
 2. Copy `.env.example` to `.env.local` and set `VITE_CLERK_PUBLISHABLE_KEY` for the Clerk development instance.
@@ -36,6 +40,8 @@ Ticket-to-project conversion, threaded comments and private Realtime setup are a
 The custom organization foundation is available locally behind separate Worker and Vite flags. Its [implementation status and isolated setup](docs/organization-tenancy.md#local-implementation-status) cover workspace creation, private invitations and membership management.
 
 ## Project planning
+
+See [GitHub App setup](docs/github-app.md) for per-user private reviews.
 
 See [Backlog, public GitHub issue import and local MCP setup](docs/project-planning.md) for usage, access rules and the migration prerequisite.
 

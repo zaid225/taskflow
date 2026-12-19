@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
 import type { WorkItem } from '../../../shared/schemas/project-work'
-import { branchName, reference, similarItem, workload } from './issue-tools'
+import {workflowSettings,defaultSettings,matchingPriority} from '../../../shared/schemas/workspace-tools'
+import { dependencyTrace, hierarchy, branchName, reference, similarItem, workload } from './issue-tools'
 import { invoiceCsv } from './invoice-export'
-import { issueTree, defaults, visibleItems, readViews, decodeView, viewLink } from './issue-views'
+import { boardGroups, issueTree, defaults, visibleItems, readViews, decodeView, viewLink } from './issue-views'
 
 it('combines labels, assignment and priority and sorts undated work last',()=>{
   const base:WorkItem = {id:crypto.randomUUID(),title:'Research',kind:'ticket',status:'todo',priority:'high',
@@ -85,4 +86,80 @@ it('nests visible children in sort order and keeps matches when the parent is fi
   const rows=[{id:'c',parentId:'b'},{id:'b',parentId:'a'},{id:'d',parentId:'a'},{id:'a'}]
   expect(issueTree(rows).map(r=>[r.item.id,r.depth])).toEqual([['a',0],['b',1],['c',2],['d',1]])
   expect(issueTree(rows.slice(0,3)).map(r=>r.depth)).toEqual([0,1,0])
+})
+
+it('loads saved grouping and column choices and rejects invalid column identifiers',()=>{
+  const view={name:'Planning',filters:defaults,board:false,hidden:['Points'],grouped:false}
+  localStorage.setItem('planning',JSON.stringify([view]))
+  expect(readViews('planning')).toEqual([view])
+  localStorage.setItem('planning',JSON.stringify([{...view,hidden:['Unknown']}]))
+  expect(readViews('planning')).toEqual([])
+})
+
+it('counts nested non-cancelled descendants and keeps old references searchable',()=>{
+  const item:WorkItem={id:crypto.randomUUID(),issueNumber:42,title:'Parent',kind:'ticket',status:'todo',priority:'high',
+    assignee:null,startDate:null,dueDate:null,description:'',labels:[],revision:1,points:null}
+  const stats=hierarchy([item,{...item,id:'child',parentId:item.id},{...item,id:'grandchild',parentId:'child',status:'done'},
+    {...item,id:'cancelled',parentId:item.id,status:'cancelled'}]).stats
+  expect(stats.get(item.id)).toMatchObject({total:2,done:1})
+  for(const search of ['TF-42',reference(item.id)])expect(visibleItems([item],{...defaults,search})).toEqual([item])
+  expect(branchName(item)).toBe('tf-42-parent')
+})
+
+it('validates expanded workflows, including defaults and unique template names',()=>{
+  expect(workflowSettings.safeParse(defaultSettings).success).toBe(true)
+  const names={...defaultSettings.names,in_review:'QA',backlog:'Ideas',cancelled:'Rejected'}
+  const template={name:'Bug',body:'Reproduction steps'}
+  expect(workflowSettings.safeParse({...defaultSettings,names,templates:[template]}).success).toBe(true)
+  expect(workflowSettings.safeParse({...defaultSettings,names:{...names,done:'qa'}}).success).toBe(false)
+  expect(workflowSettings.safeParse({...defaultSettings,templates:[template,template]}).success).toBe(false)
+})
+
+const ticket:WorkItem={id:crypto.randomUUID(),title:'Research',kind:'ticket',status:'todo',priority:'high',
+  assignee:null,startDate:null,dueDate:null,description:'',labels:[],revision:1,points:null}
+
+it('groups only filtered issues in priority order with unassigned members last',()=>{
+  const low={...ticket,id:crypto.randomUUID(),priority:'low' as const,assignee:'owner'}
+  const rows=[low,ticket]
+  const roster=new Map([['owner','Alex']])
+  expect(boardGroups(rows,rows,roster,'Priority').map(g=>g.id)).toEqual(['high','low'])
+  expect(boardGroups(rows,rows,roster,'Assignee').map(g=>g.name)).toEqual(['Alex','Unassigned'])
+  expect(boardGroups([ticket],rows,roster,'Sprint')).toEqual([{name:'No sprint',id:'none',rows:[ticket]}])
+  expect(boardGroups(rows,rows,roster,undefined)[0].rows).toEqual(rows)
+})
+
+it('restores swimlanes from shared layouts and rejects unknown groupings',()=>{
+  const layout={version:1,filters:defaults,board:true,grouped:false,swimlane:'Epic'}
+  expect(decodeView(JSON.stringify(layout))).toEqual(layout)
+  expect(decodeView(JSON.stringify({...layout,swimlane:'Invalid'}))).toBeNull()
+})
+
+it('traces shortest dependencies and prevents indirect cycles even with repeated paths',()=>{
+  const nodes=[{...ticket,id:'a',blockers:['b']},{...ticket,id:'b',blockers:['a']},
+    {...ticket,id:'c',blockers:['current']},{...ticket,id:'d',blockers:['c']}]
+  const trace=dependencyTrace(nodes,'current',['a','b','missing'])
+  expect(trace.upstream.map(r=>r.depth)).toEqual([1,1,1])
+  expect(trace.upstream[2].item).toBeUndefined()
+  expect(trace.downstream.map(r=>r.depth)).toEqual([1,2])
+  expect([...trace.cycleRisks]).toEqual(['c','d'])
+})
+
+it('uses the first matching literal priority rule and supports legacy settings',()=>{
+  const first={contains:'API.',priority:'high' as const}
+  const settings={...defaultSettings,rule:first}
+  const next={...settings,additionalRules:[{contains:'bug',priority:'low' as const}]}
+  expect(matchingPriority(settings,'API bug')).toBeUndefined()
+  expect(matchingPriority(next,'api. bug')).toBe('high')
+  expect(matchingPriority(next,'BUG')).toBe('low')
+  expect(workflowSettings.safeParse({...next,rule:null}).success).toBe(false)
+  expect(workflowSettings.safeParse({...next,additionalRules:[{...first,contains:' api. '}]}).success).toBe(false)
+})
+
+it('prevents cycles through children and the proposed parent before saving',()=>{
+  const nodes=[{...ticket,id:'child',parentId:'current',blockers:['first']},
+    {...ticket,id:'first'},{...ticket,id:'parent'},{...ticket,id:'later',blockers:['parent']}]
+  const trace=dependencyTrace(nodes,'current',[],'parent')
+  expect([...trace.invalidParents]).toEqual(['child','first'])
+  expect([...trace.cycleRisks]).toEqual(['parent','later'])
+  expect(dependencyTrace(nodes,'current',[],null).downstream).toEqual([])
 })

@@ -1,45 +1,78 @@
-import { useState } from 'react'
+import { mergeDocument } from './document-merge'
+import { DescriptionPreview, FormattedEditor } from './issue-description'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileText, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { TaskTextarea } from '@/features/tasks/components/task-fields'
 import { documentInput, type DocumentInput, type DocumentSummary } from '../../../shared/schemas/workspace-tools'
 import { useOrganizationApi } from './use-workspaces'
 
-export function Documents({org,userId}:{org:string;userId:string}) {
+function editable({id,title,body,revision}:DocumentInput){
+  return {id,title,body,revision}
+}
+
+export function Documents({org,userId,initial}:{org:string;userId:string;initial?:string}) {
   const api=useOrganizationApi()
   const cache=useQueryClient()
   const path='/'+org+'/documents'
   const key=['documents',userId,org]
   const [search,filter]=useState('')
-  const [selected,select]=useState('')
+  const [selected,select]=useState(initial && documentInput.shape.id.safeParse(initial).success?initial:'')
+  const [base,setBase]=useState<DocumentInput>()
   const [draft,edit]=useState<DocumentInput>()
+  const [coedit,share]=useState(false)
   const list=useQuery({queryKey:key,queryFn:()=>api<DocumentSummary[]>(path),refetchInterval:30000,gcTime:0})
   const doc=useQuery({queryKey:[...key,selected],queryFn:()=>api<DocumentInput>(path+'/'+selected),
-    enabled:!!selected,refetchInterval:15000,gcTime:0,retry:false})
+    enabled:!!selected,refetchInterval:coedit?4000:15000,gcTime:0,retry:false})
+  const [versions,show]=useState(false)
+  const history=useQuery({queryKey:[...key,selected,'history'],
+    queryFn:()=>api<(DocumentInput & {savedAt:string})[]|null>(path+'/'+selected+'/history'),
+    enabled:versions && doc.isSuccess,gcTime:0,retry:false})
   const save=useMutation({
     mutationFn:(input:DocumentInput)=>api<DocumentInput>(path,'PUT',input),
-    onSuccess:saved=>{
+    onError:()=>{if(selected) void doc.refetch()},
+    onSuccess:async saved=>{
+      await cache.cancelQueries({queryKey:[...key,saved.id],exact:true})
       cache.setQueryData([...key,saved.id],saved)
       select(saved.id)
-      edit(undefined)
+      if(coedit){setBase(saved);edit(editable(saved))}
+      else edit(undefined)
       void cache.invalidateQueries({queryKey:key})
-      toast.success('Document saved')
+      void cache.invalidateQueries({queryKey:['workspace-content',userId,org]})
+      if(!coedit)toast.success('Document saved')
     },
   })
   function open(id:string) {
     if(draft && !window.confirm('Discard unsaved document changes?')) return
     save.reset()
+    share(false)
+    show(false)
     edit(id?undefined:{id:crypto.randomUUID(),title:'',body:'',revision:0})
     select(id)
   }
+  const dirty=draft?.body!==base?.body||draft?.title!==base?.title
+  const remote=doc.isSuccess?doc.data:undefined
+  const {mutate,isPending,isError}=save
+  useEffect(()=>{
+    if(!coedit||!draft||!remote||isPending||isError)return
+    if(!dirty && remote.revision>draft.revision){
+      const timer=setTimeout(()=>{setBase(remote);edit(editable(remote))},0)
+      return ()=>clearTimeout(timer)
+    }
+    if(!dirty||remote.revision!==draft.revision)return
+    const parsed=documentInput.safeParse(draft)
+    if(!parsed.success)return
+    const timer=setTimeout(()=>mutate(parsed.data),2500)
+    return ()=>clearTimeout(timer)
+  },[coedit,draft,remote,dirty,isPending,isError,mutate])
   if(list.isPending) return <p role="status">Loading documents…</p>
   if(list.isError) return <Button onClick={()=>void list.refetch()}>Retry documents</Button>
   const rows=list.data.filter(d=>d.title.toLowerCase().includes(search.toLowerCase()))
   const valid=documentInput.safeParse(draft)
   const stale=draft && selected && doc.data && doc.data.revision!==draft.revision
+  const merged=base&&draft&&doc.isSuccess&&stale?mergeDocument(base,draft,doc.data):undefined
   return <section className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="text-lg font-semibold">Documents</h2>
@@ -61,19 +94,57 @@ export function Documents({org,userId}:{org:string;userId:string}) {
       <article className="min-w-0 space-y-4 p-5 sm:p-8">
         {draft ? <form className="grid gap-4" onSubmit={e=>{
           e.preventDefault()
-          if(valid.success && !save.isPending && !stale) save.mutate(valid.data)
+          if(valid.success && !save.isPending && !stale && (!selected || doc.isSuccess)) save.mutate(valid.data)
         }}>
+          {selected&&<label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={coedit} disabled={save.isPending}
+              onChange={e=>share(e.target.checked)}/>
+            Co-edit · publish after 2.5 seconds idle and check for changes every 4 seconds
+          </label>}
+          {coedit&&<p role="status">{save.isPending?'Publishing…':stale||save.isError||!remote?'Publishing paused. Review changes or retry.':dirty?'Unpublished edits':'Up to date · v'+draft.revision}</p>}
           <label>Title<Input required minLength={2} maxLength={120} placeholder="Project brief" value={draft.title}
             disabled={save.isPending} onChange={e=>edit({...draft,title:e.target.value})}/></label>
-          <label>Content<TaskTextarea rows={14} maxLength={8000} placeholder="Write a decision, a guide or meeting notes…"
-            disabled={save.isPending} value={draft.body} onChange={e=>edit({...draft,body:e.target.value})}/></label>
-          {stale ? <p role="alert">A newer version exists. Copy your changes before closing.</p> :
-            save.isError && <p role="alert">{save.error.message}</p>}
+          <FormattedEditor label="Content" limit={8000} placeholder="Write your notes or type / for formatting…"
+            busy={save.isPending} value={draft.body} change={body=>edit({...draft,body})}/>
+          <p className="text-xs text-muted-foreground">{draft.body.length} / 8000 characters · {draft.revision?'Editing v'+draft.revision:'New document'}</p>
+          {stale && doc.isSuccess ? <section className="space-y-3 rounded-lg border bg-muted/40 p-3">
+            <p role="alert">Another editor saved v{doc.data.revision}. Your changes are still above.</p>
+            <details>
+              <summary className="control-focus cursor-pointer font-medium wrap-anywhere">Compare with latest · {doc.data.title}</summary>
+              <DescriptionPreview text={doc.data.body}/>
+            </details>
+            {merged ? <details>
+              <summary className="control-focus cursor-pointer font-medium">Preview combined edits</summary>
+              <h3 className="font-semibold wrap-anywhere">{merged.title}</h3>
+              <DescriptionPreview text={merged.body}/>
+              <Button type="button" disabled={save.isPending} onClick={()=>{
+                save.reset()
+                setBase(doc.data)
+                edit(merged)
+              }}>Combine in draft</Button>
+            </details>:<p>These versions need manual review. Check for overlapping edits or a combined text limit.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" disabled={save.isPending} onClick={()=>{
+                save.reset()
+                share(false)
+                edit({...draft,id:crypto.randomUUID(),revision:0})
+                select('')
+                show(false)
+              }}>Keep my edits as a new draft</Button>
+              <Button type="button" variant="outline" disabled={save.isPending} onClick={()=>{
+                if(!window.confirm('Keep your text and use v'+doc.data.revision+' as the base? Saving will replace that version.'))return
+                save.reset()
+                setBase(doc.data)
+                edit({...draft,revision:doc.data.revision})
+              }}>Use latest revision as base</Button>
+            </div>
+          </section> : save.isError && <p role="alert">{save.error.message}</p>}
+          {selected && doc.isError && <Button type="button" variant="outline" onClick={()=>void doc.refetch()}>Retry loading current revision</Button>}
           <div className="flex flex-wrap gap-2">
-            <Button disabled={!!stale || !valid.success || save.isPending}>{save.isPending?'Saving…':'Save document'}</Button>
+            <Button disabled={(coedit&&!dirty) || !!stale || (!!selected && !doc.isSuccess) || !valid.success || save.isPending}>{save.isPending?'Saving…':'Save document'}</Button>
             <Button type="button" variant="ghost" disabled={save.isPending} onClick={()=>{
-              if(window.confirm('Discard unsaved document changes?')) {edit(undefined);if(selected) void doc.refetch()}
-            }}>Cancel</Button>
+              if(!dirty&&selected||window.confirm('Discard unsaved document changes?')) {share(false);edit(undefined);if(selected) void doc.refetch()}
+            }}>{coedit?'Stop editing':'Cancel'}</Button>
           </div>
         </form> : !selected ? <p className="py-16 text-center text-muted-foreground">Choose a document or start a new one.</p> :
           doc.isError ? <Button onClick={()=>void doc.refetch()}>Retry document</Button> :
@@ -81,10 +152,24 @@ export function Documents({org,userId}:{org:string;userId:string}) {
             <Button variant="outline" onClick={()=>{
               save.reset()
               const {id,title,body,revision}=doc.data
+              setBase(doc.data)
               edit({id,title,body,revision})
             }}>Edit document</Button>
             <h2 className="text-2xl font-semibold wrap-anywhere">{doc.data.title}</h2>
-            <p className="leading-7 whitespace-pre-wrap wrap-anywhere">{doc.data.body}</p>
+            <DescriptionPreview text={doc.data.body}/>
+            <Button variant="ghost" aria-expanded={versions} onClick={()=>show(!versions)}>Version history</Button>
+            {versions && (history.isError?<Button onClick={()=>void history.refetch()}>Retry history</Button>:
+              history.isPending?<p role="status">Loading history…</p>:
+              !history.data?<p>Version history is disabled.</p>:!history.data.length?<p>No previous versions saved.</p>:
+              history.data.map(row=><details key={row.revision}>
+                <summary className="control-focus cursor-pointer wrap-anywhere">v{row.revision} · {row.title} · {new Date(row.savedAt).toLocaleString()}</summary>
+                <DescriptionPreview text={row.body}/>
+                <Button variant="outline" onClick={()=>{
+                  save.reset()
+                  setBase(doc.data)
+                  edit({id:selected,title:row.title,body:row.body,revision:doc.data.revision})
+                }}>Restore into draft</Button>
+              </details>))}
           </>}
       </article>
     </div>

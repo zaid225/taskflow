@@ -1,4 +1,6 @@
+import { WorkspaceTeams } from './workspace-teams'
 import { Documents } from './documents'
+import { TeamPreview } from './team-spaces'
 import { WorkspaceRules } from './workspace-rules'
 import { UserRound } from 'lucide-react'
 import { WorkspaceOverview } from './workspace-overview'
@@ -9,7 +11,7 @@ import { ProjectWorkspace } from './project-workspace'
 import { useAuth } from '@clerk/react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { Directory, Organization } from '../../../shared/schemas/organizations'
@@ -49,14 +51,27 @@ function Workspace({ id }: { id?: string }) {
     try { sessionStorage.setItem('taskflow:workspace:v1:' + userId, data.id) }
     catch { /* Storage is optional. */ }
   }, [data, userId])
+  if (!id && params.get('inbox')==='1') {
+    if (list.isPending) return <p role="status">Opening your inbox…</p>
+    if (list.isError) return <Button onClick={()=>void list.refetch()}>Retry loading inboxes</Button>
+    if (list.data.length===1) return <Navigate replace to={'/organizations/'+list.data[0].id+'?view=work&tab=Inbox'}/>
+    return <section className="mx-auto max-w-xl space-y-4 py-8">
+      <h1 className="text-xl font-semibold">Workspace inboxes</h1>
+      <p className="text-sm text-muted-foreground">{list.data.length ? 'Choose a workspace to review your notifications.' : 'No workspaces are available.'}</p>
+      {list.data.map(org=><Link className="control-focus block rounded-lg border p-4 hover:bg-muted" key={org.id}
+        to={'/organizations/'+org.id+'?view=work&tab=Inbox'}>{org.name} · Open inbox →</Link>)}
+      <Button variant="outline" asChild><Link to="/organizations">Manage workspaces</Link></Button>
+    </section>
+  }
+  const managing=!!data&&(settings||rules||billing||people)
   const owner = !!data && data.ownerId === userId
-  return <section className="min-w-0 space-y-4">
+  return <section className={managing?'grid min-w-0 items-start gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]':'min-w-0 space-y-4'}>
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         <Link to="/organizations" className="text-xs text-muted-foreground hover:underline">{id ? 'Organizations /' : 'Workspace settings'}</Link>
         <h1 className="flex items-center gap-3 break-words text-2xl font-semibold tracking-tight">{data && <WorkspaceLogo name={data.name} path={'/'+data.id}/>}{data?.name ?? 'Organizations'}</h1>
       </div>
-      {data && <nav aria-label="Organization sections" className="workspace-tabs flex max-w-full gap-1 overflow-x-auto pb-1">
+      {data && <nav aria-label="Organization sections" className={(managing?'lg:flex-col lg:w-full lg:[&_a]:justify-start lg:border-r lg:pr-4':'workspace-tabs')+' flex max-w-full gap-1 overflow-x-auto pb-1'}>
         <Button asChild variant={people || settings || overview || billing || docs || rules ? 'ghost' : 'outline'} size="sm"><Link to={'/organizations/'+id+(params.has('project')?'?project='+params.get('project'):'')}>Projects</Link></Button>
         <Button asChild variant={overview?'outline':'ghost'} size="sm"><Link to="?view=work">My work</Link></Button>
         <Button asChild variant={people ? 'outline' : 'ghost'} size="sm"><Link to={{search:'?'+new URLSearchParams({...Object.fromEntries(params),view:'people'})}}>People ({data.people.length+1})</Link></Button>
@@ -95,15 +110,17 @@ function Workspace({ id }: { id?: string }) {
         </form>
       </div>}
       {data && settings && <SettingsPanel name={data.name} path={'/'+data.id} owner={owner}/>}
-      {data && docs && userId && <Documents key={userId+data.id} org={data.id} userId={userId}/>}
+      {data && docs && userId && <Documents key={userId+data.id+params.get('doc')} initial={params.get('doc')??undefined} org={data.id} userId={userId}/>}
       {data && rules && owner && userId && <WorkspaceRules key={userId+data.id} org={data.id} userId={userId}/>}
       {data && rules && !owner && <p role="alert">Only the workspace owner can manage rules.</p>}
       {data && billing && !owner && <p role="alert">Only the organization owner can manage billing.</p>}
       {data && (settings || billing) && owner && userId && <AnnualPlan key={userId+data.id} org={data.id} userId={userId}/>}
       {data && overview && userId && <WorkspaceOverview key={userId+data.id} directory={data} userId={userId}/>}
-      {data && !people && !settings && !billing && !docs && !rules && !overview && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
+      {data && userId && !params.has("view") && params.get("preview") && <TeamPreview org={data.id} user={userId} id={params.get("preview")!}/>}
+      {data && !params.get("preview") && !people && !settings && !billing && !docs && !rules && !overview && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
       {data && people && <div className="space-y-4 rounded-xl border bg-card p-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
+          {owner && <WorkspaceTeams key={data.id+params.get('team')} directory={data} initialTeam={params.get('team')}/>}
           <h2 className="text-lg font-semibold">People</h2>
           <Input className="sm:max-w-xs" type="search" aria-label="Find members" placeholder="Filter by user ID or role…" value={memberSearch} onChange={event=>setMemberSearch(event.target.value)}/>
         </header>

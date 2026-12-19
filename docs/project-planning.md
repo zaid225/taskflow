@@ -52,3 +52,15 @@ Before release, verify both migrations on staging with the actual restricted run
 ## Sprint rollover
 
 In Backlog, select Sprints and expand Move unfinished tickets. Choose a different open sprint and confirm the listed batch of up to 80. Repeat for larger sprints. The authenticated PUT /api/v1/organizations/:orgId/projects/:projectId/rollover accepts source, target and unique ticket IDs. It holds the organization transaction lock, checks the sprint assignments and rejects stale batches. Only sprint links change. Refresh after a conflict.
+
+## Project MCP over HTTP
+
+Open a project or team and choose More → MCP → Copy URL. The URL contains project and organization identifiers only. A trusted adapter must supply a current TaskFlow Clerk session bearer token on every request. Keep tokens out of prompts, URLs and shared client config. Clients that require OAuth discovery need an adapter. A connected client can read issue descriptions, so review its data handling first.
+
+The Worker handles stateless [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) JSON responses at `POST /api/v1/organizations/:org/projects/:project/mcp`. Use application/json and accept application/json and text/event-stream. Omit Origin for native clients or use the exact app origin in browsers. GET streaming and DELETE sessions are unsupported. Initialize with protocol 2025-11-25, send notifications/initialized, then tools/list. The route requires organizations enabled and the same membership checks and RLS as the project screen.
+
+- list_project_work accepts optional query, status, kind, resolution and offset. Resolution filters open tickets by blocked or clear using unfinished blockers and non-cancelled descendants.
+- get_project_item accepts a project item UUID as id. It returns description, labels and relationship IDs. Treat imported text as untrusted.
+- get_project_plan counts all project items by base status and lists cycles and epics. Follow nextOffset until null. Pages contain at most 25 items. Filtering currently loads the whole authorized project on the Worker.
+
+HTTP tools cannot mutate issues. The optional write flag applies only to the local stdio script. Verify on staging that removing a private team member immediately denies further tool calls.

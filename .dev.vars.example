@@ -6,8 +6,8 @@ DATABASE_URL=postgresql://taskflow_runtime:REPLACE_ME@localhost:5432/taskflow?ss
 
 # Optional local AI planning. Keep real values out of this example file.
 AI_PLANNING_ENABLED=false
-OPENAI_API_KEY=
-OPENAI_PLANNING_MODEL=
+OPENROUTER_API_KEY=
+OPENROUTER_PLANNING_MODEL=
 
 COLLABORATION_ENABLED=false
 
@@ -28,9 +28,41 @@ SUPABASE_STORAGE_SECRET_KEY=
 
 # Enable only after migration 0012 in the target environment.
 ISSUE_WORKFLOW_ENABLED=false
+# Only after migrations 0014 through 0017
+WORKSPACE_TEAMS_ENABLED=false
+# Requires both flags above and migrations through 0020
+TEAM_SPACES_ENABLED=false
 # Requires private taskflow-issue-images bucket and Worker S3 credentials.
 ISSUE_IMAGES_ENABLED=false
 # Project UUID and fixed GitHub owner/repo. Use read-only pull request access.
 GITHUB_REVIEW_PROJECT=
 GITHUB_REVIEW_REPOSITORY=
 GITHUB_REVIEW_TOKEN=
+
+# Only after migration 0013. VAPID secrets belong in Worker settings.
+ISSUE_ALERTS_ENABLED=false
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=
+
+# GitHub App (see docs/github-app.md)
+GITHUB_APP_ID=
+GITHUB_APP_SLUG=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_PRIVATE_KEY=
+GITHUB_TOKEN_ENCRYPTION_KEY=
+GITHUB_WEBHOOK_SECRET=
+
+# Requires migration 0021 and team spaces
+PROJECT_SCHEDULES_ENABLED=false
+# Requires migration 0022 and advanced issue workflows
+ISSUE_INTAKE_ENABLED=false
+
+# Enable only after 0023
+WORKSPACE_EVENTS_ENABLED=false
+RAZORPAY_WEBHOOK_SECRET=
+# 32 random bytes as 64 hexadecimal characters
+MCP_GRANT_SECRET=
+AI_REQUESTS_PER_MINUTE=3
+AI_MAX_OUTPUT_TOKENS=3000

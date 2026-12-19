@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import { modelPlanSchema, type PlanningRequest } from '../../shared/workflows/ai-planning'
 
-export type PlanningProvider = (input: PlanningRequest, config: { apiKey: string; model: string }, signal: AbortSignal) => Promise<unknown>
+export type PlanningProvider = (input: PlanningRequest, config: { apiKey: string; model: string; maxTokens?:number }, signal: AbortSignal) => Promise<unknown>
 
 export class PlanningProviderError extends Error {
-  constructor(public readonly reason: 'refused' | 'invalid' | 'unavailable') {
+  constructor(public readonly reason: 'refused' | 'invalid' | 'unavailable' | 'configuration' | 'limited') {
     super('AI provider request failed')
   }
 }
@@ -87,36 +87,42 @@ async function boundedJson(response: Response) {
 }
 
 const responseShape = z.object({
-  status: z.string(),
-  output: z.array(z.object({
-    type: z.string(),
-    content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
-  })),
+  error: z.never().optional(),
+  choices: z.array(z.object({
+    finish_reason: z.string(),
+    message: z.object({
+      content: z.string().nullable(),
+      refusal: z.string().nullish(),
+      tool_calls: z.array(z.never()).nullish(),
+    }),
+  })).length(1),
 })
 
-export const openAIPlanningProvider: PlanningProvider = async (input, config, signal) => {
-  const response = await fetch('https://api.openai.com/v1/responses', {
+export const openRouterPlanningProvider: PlanningProvider = async (input, config, signal) => {
+  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', signal, redirect: 'error',
     headers: { Authorization: 'Bearer ' + config.apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: config.model,
-      store: false,
-      tools: [],
-      max_output_tokens: 4000,
-      instructions,
-      input: JSON.stringify(providerInput(input)),
-      text: { format: { type: 'json_schema', name: 'workflow_plan', strict: true, schema: outputSchema } },
+      provider: { require_parameters: true, data_collection: 'deny', allow_fallbacks: false },
+      max_tokens: config.maxTokens??4000,
+      messages: [
+        { role: 'system', content: instructions },
+        { role: 'user', content: JSON.stringify(providerInput(input)) },
+      ],
+      response_format: { type: 'json_schema', json_schema: { name: 'workflow_plan', strict: true, schema: outputSchema } },
     }),
   })
   if (!response.ok) {
     await response.body?.cancel()
+    if (response.status === 429) throw new PlanningProviderError('limited')
+    if ([400,401,402,403,404,422].includes(response.status)) throw new PlanningProviderError('configuration')
     throw new PlanningProviderError('unavailable')
   }
   const parsed = responseShape.safeParse(await boundedJson(response))
   if (!parsed.success) throw new PlanningProviderError('invalid')
-  const content = parsed.data.output.filter(item => item.type === 'message').flatMap(item => item.content ?? [])
-  if (content.some(item => item.type === 'refusal')) throw new PlanningProviderError('refused')
-  const text = content.filter(item => item.type === 'output_text').map(item => item.text).join('')
-  if (parsed.data.status !== 'completed' || !text) throw new PlanningProviderError('invalid')
-  try { return JSON.parse(text) as unknown } catch { throw new PlanningProviderError('invalid') }
+  const { message, finish_reason } = parsed.data.choices[0]
+  if (message.refusal || finish_reason === 'content_filter') throw new PlanningProviderError('refused')
+  if (finish_reason !== 'stop' || !message.content) throw new PlanningProviderError('invalid')
+  try { return JSON.parse(message.content) as unknown } catch { throw new PlanningProviderError('invalid') }
 }

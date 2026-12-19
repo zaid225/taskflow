@@ -7,14 +7,17 @@ import type { ApiEnv } from '../middleware/clerk-session'
 import { PlanningProviderError, type PlanningProvider } from '../services/planning-provider'
 
 function enabled(env: WorkerBindings, url: URL) {
-  return env.APP_ENV === 'development' && env.AI_PLANNING_ENABLED === 'true' && !env.HYPERDRIVE
+  return env.APP_ENV === 'development' && (env.AI_PLANNING_ENABLED === 'true' || !!env.LOCAL_GEMINI_MODEL) && !env.HYPERDRIVE
     && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
 function configured(env: WorkerBindings) {
-  const apiKey = env.OPENAI_API_KEY?.trim()
-  const model = env.OPENAI_PLANNING_MODEL?.trim()
-  return apiKey && model && /^[A-Za-z0-9_.:-]{1,100}$/.test(model) ? { apiKey, model } : undefined
+  const apiKey = env.OPENROUTER_API_KEY?.trim()
+  const model = env.LOCAL_GEMINI_MODEL || env.OPENROUTER_PLANNING_MODEL?.trim()
+  const maxTokens=Number(env.AI_MAX_OUTPUT_TOKENS??4000)
+  const limit=Number(env.AI_REQUESTS_PER_MINUTE??5)
+  if(!Number.isInteger(maxTokens)||maxTokens<512||maxTokens>4000||!Number.isInteger(limit)||limit<1||limit>5)return
+  return apiKey && model && model.length <= 100 && /^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/.test(model) ? { apiKey, model, maxTokens, limit } : undefined
 }
 
 async function invoke<T>(request: AbortSignal, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>) {
@@ -80,7 +83,7 @@ export function createPlanningRoutes(provider: PlanningProvider, timeoutMs = 25_
         calls = 0
       }
       const current = quota.get(userId) ?? 0
-      if (current >= 5 || calls >= 20 || active.has(userId) || active.size >= 2) {
+      if (current >= config.limit || calls >= 20 || active.has(userId) || active.size >= 2) {
         c.header('Retry-After', String(Math.max(1, Math.ceil((60_000 - (Date.now() - started)) / 1000))))
         throw new RequestError(429, 'AI_RATE_LIMIT', 'The local planning limit was reached. Try again shortly.')
       }
@@ -99,6 +102,12 @@ export function createPlanningRoutes(provider: PlanningProvider, timeoutMs = 25_
         }
         if (error instanceof PlanningProviderError && error.reason === 'invalid') {
           throw new RequestError(502, 'AI_INVALID', 'The provider returned an incomplete or invalid proposal. Your canvas has not changed.')
+        }
+        if (error instanceof PlanningProviderError && error.reason === 'configuration') {
+          throw new RequestError(503, 'AI_CONFIGURATION', 'Check OpenRouter credentials, credits and model support for strict structured output.')
+        }
+        if (error instanceof PlanningProviderError && error.reason === 'limited') {
+          throw new RequestError(429, 'AI_RATE_LIMIT', 'OpenRouter is rate limiting requests. Try again later.')
         }
         throw new RequestError(502, 'AI_PROVIDER_ERROR', 'The planning provider could not complete the request.')
       } finally {

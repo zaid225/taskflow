@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../app'
 import type { WorkerBindings } from '../db/client'
-import { openAIPlanningProvider, PlanningProviderError } from '../services/planning-provider'
+import { openRouterPlanningProvider, PlanningProviderError } from '../services/planning-provider'
 import { normalizeModelPlan, type PlanningRequest } from '../../shared/workflows/ai-planning'
 
 const baseUrl = 'http://localhost/api/v1/workflows/ai'
 const configured: WorkerBindings = {
-  APP_ENV: 'development', AI_PLANNING_ENABLED: 'true', OPENAI_API_KEY: 'fixture-only', OPENAI_PLANNING_MODEL: 'fixture-model',
+  APP_ENV: 'development', AI_PLANNING_ENABLED: 'true', OPENROUTER_API_KEY: 'fixture-only', OPENROUTER_PLANNING_MODEL: 'fixture/planner',
 }
 const request: PlanningRequest = {
   consent: true, action: 'generate', selected: [], canvas: null,
@@ -42,7 +42,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('local AI planning API', () => {
   it('guards disabled and unconfigured environments and requires verified authentication', async () => {
     const { app, provider } = fixture()
-    const unconfigured = { ...configured, OPENAI_API_KEY: undefined }
+    const unconfigured = { ...configured, OPENROUTER_API_KEY: undefined }
     expect(await (await app.request(baseUrl + '/status', {}, unconfigured)).json()).toEqual({ data: { available: false } })
     expect((await app.request(baseUrl + '/plan', post(), unconfigured)).status).toBe(503)
     expect((await app.request(baseUrl + '/plan', post(), { ...configured, AI_PLANNING_ENABLED: 'false' })).status).toBe(404)
@@ -73,7 +73,8 @@ describe('local AI planning API', () => {
     expect(data.graph.nodes[0].id).not.toBe('n1')
     expect(data.graph.edges[0].source).toBe(data.graph.nodes[0].id)
     expect(data.graph.edges[0].target).toBe(data.graph.nodes[1].id)
-    expect(data.model).toBe('fixture-model')
+    expect(data.provider).toBe('openrouter')
+    expect(data.model).toBe('fixture/planner')
     expect(connect).not.toHaveBeenCalled()
   })
 
@@ -127,23 +128,58 @@ describe('local AI planning API', () => {
   })
 })
 
-function createTestApp(provider: typeof openAIPlanningProvider, timeout: number) {
+function createTestApp(provider: typeof openRouterPlanningProvider, timeout: number) {
   return { app: createApp({
     planningProvider: provider, planningTimeoutMs: timeout,
     authenticate: async (c, next) => { c.set('userId', 'fixture-user'); await next() },
   }) }
 }
 
-it('sends a strict Responses API request with storage off and no tools, using a mocked transport', async () => {
+it('sends a strict OpenRouter request without tools, using a mocked transport', async () => {
   const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
-    expect(body).toMatchObject({ model: 'fixture-model', store: false, tools: [], max_output_tokens: 4000,
-      text: { format: { type: 'json_schema', strict: true, schema: { type: 'object', additionalProperties: false } } } })
-    expect(body.text.format.schema.required).toContain('nodes')
-    expect(body.text.format.schema.properties.nodes.items.required).toContain('ref')
-    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(modelReply()) }] }] })
+    expect(body).toMatchObject({ model: 'fixture/planner', provider: { require_parameters: true, data_collection: 'deny', allow_fallbacks: false }, max_tokens: 4000,
+      response_format: { type: 'json_schema', json_schema: { strict: true, schema: { type: 'object', additionalProperties: false } } } })
+    expect(body.response_format.json_schema.schema.required).toContain('nodes')
+    expect(body.response_format.json_schema.schema.properties.nodes.items.required).toContain('ref')
+    expect(body.tools).toBeUndefined()
+    expect(body.messages[1].role).toBe('user')
+    return Response.json({ choices: [{ finish_reason:'stop', message:{ content: JSON.stringify(modelReply()) } }] })
   })
   vi.stubGlobal('fetch', fetchMock)
-  expect(await openAIPlanningProvider(request, { apiKey: 'fixture-key', model: 'fixture-model' }, new AbortController().signal)).toEqual(modelReply())
-  expect(fetchMock.mock.calls[0][0]).toBe('https://api.openai.com/v1/responses')
+  expect(await openRouterPlanningProvider(request, { apiKey: 'fixture-key', model: 'fixture/planner' }, new AbortController().signal)).toEqual(modelReply())
+  expect(fetchMock.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/chat/completions')
+})
+
+it('rejects incomplete OpenRouter answers, refusals and tool calls',async()=>{
+  for(const choice of [
+    {finish_reason:'length',message:{content:'{}'}},
+    {finish_reason:'stop',message:{content:'{}',tool_calls:[{}]}},
+    {finish_reason:'content_filter',message:{content:null}},
+    {finish_reason:'stop',message:{content:'invalid json'}},
+  ]){
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({choices:[choice]})))
+    await expect(openRouterPlanningProvider(request,{apiKey:'fixture',model:'fixture/planner'},new AbortController().signal))
+      .rejects.toBeInstanceOf(PlanningProviderError)
+  }
+})
+
+it('accepts a namespaced free model and rejects URLs and pasted GitHub credentials',async()=>{
+  const {app,provider}=fixture()
+  const status=async(model:string)=>(await app.request(baseUrl+'/status',{}, {...configured,OPENROUTER_PLANNING_MODEL:model})).json()
+  expect(await status('vendor/model:free')).toEqual({data:{available:true}})
+  expect(await status('https://example.invalid/model')).toEqual({data:{available:false}})
+  const brief={...request.brief,description:'github_pat_'+'X'.repeat(40)}
+  expect((await app.request(baseUrl+'/plan',post({...request,brief}),configured)).status).toBe(400)
+  expect(provider).not.toHaveBeenCalled()
+})
+
+it('caps Gemini calls and output even when the provider is configured',async()=>{
+  const {app,provider}=fixture()
+  const env={...configured,OPENROUTER_PLANNING_MODEL:'google/gemini-2.5-flash-lite',AI_MAX_OUTPUT_TOKENS:'1800',AI_REQUESTS_PER_MINUTE:'1'}
+  expect((await app.request(baseUrl+'/plan',post(),{...env,AI_MAX_OUTPUT_TOKENS:'5000'})).status).toBe(503)
+  expect((await app.request(baseUrl+'/plan',post(),env)).status).toBe(200)
+  expect(provider).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({model:env.OPENROUTER_PLANNING_MODEL,maxTokens:1800}),expect.anything())
+  expect((await app.request(baseUrl+'/plan',post(),env)).status).toBe(429)
+  expect(provider).toHaveBeenCalledTimes(1)
 })

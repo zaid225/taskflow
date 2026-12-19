@@ -10,7 +10,7 @@ export const maxPlanningEdges = 48
 export type PlanningAction = typeof planningActions[number]
 
 export const looksLikeCredential = (value: string) =>
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:proj-)?|sk_(?:test|live)_|gh[pousr]_)[a-zA-Z0-9_-]{16,}|\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|postgres(?:ql)?:\/\/[^\s]+:[^\s]+@/i.test(value)
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:proj-)?|sk_(?:test|live)_|github_pat_|gh[pousr]_)[a-zA-Z0-9_-]{16,}|\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|postgres(?:ql)?:\/\/[^\s]+:[^\s]+@/i.test(value)
 
 export const planningBriefSchema = z.strictObject({
   description: z.string().trim().max(3000),
@@ -81,7 +81,7 @@ export const proposalSchema = z.strictObject({
   ...summaryFields,
   id: z.uuid(),
   createdAt: z.iso.datetime(),
-  provider: z.enum(['openai', 'example']),
+  provider: z.enum(['openai', 'openrouter', 'example']),
   model: z.string().min(1).max(100),
   action: z.enum(planningActions),
   scope: z.array(workflowIdSchema).max(8),
@@ -151,7 +151,7 @@ export function resolveProposal(base: PlanGraph, proposal: PlanningProposal, ope
   return issues.length ? { issues } : { graph: candidate, issues }
 }
 
-export function normalizeModelPlan(raw: unknown, input: PlanningRequest, model: string, provider: PlanningProposal['provider'] = 'openai') {
+export function normalizeModelPlan(raw: unknown, input: PlanningRequest, model: string, provider: PlanningProposal['provider'] = 'openrouter') {
   const plan = modelPlanSchema.parse(raw)
   if (looksLikeCredential(JSON.stringify(plan))) throw Error('Unsafe proposal content')
   const { nodes, edges, ...notes } = plan

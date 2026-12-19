@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
 import { taskPriorities, taskStatuses } from '../../shared/schemas/tasks'
 
 export const taskStatus = pgEnum('task_status', taskStatuses)
@@ -138,6 +138,10 @@ export const projectEditors = pgTable('organization_project_editors', {
 export const projectWork = pgTable('organization_work_items', {
   id: uuid('id').primaryKey(),
   projectId: uuid('project_id').notNull().references(() => orgProjects.id, { onDelete: 'cascade' }),
+  triageAccepted:boolean('triage_accepted').notNull().default(false),
+  snoozedUntil:timestamp('snoozed_until',{withTimezone:true,mode:'string'}),
+  lane:uuid('lane_id'),
+  duplicateOf:uuid('duplicate_of'),
   stage:varchar('stage',{length:16}).$type<'backlog'|'in_review'|'cancelled'>(),
   parentId:uuid('parent_id'),
   blockers:uuid('blockers').array().notNull().default(sql`'{}'`),
@@ -153,6 +157,10 @@ export const projectWork = pgTable('organization_work_items', {
   revision: integer('revision').default(1).notNull(),
   status: taskStatus('status').default('todo').notNull(),
 }, t => [
+  uniqueIndex('work_project_issue').on(t.projectId,t.id),
+  foreignKey({name:'work_duplicate_target',columns:[t.projectId,t.duplicateOf],foreignColumns:[t.projectId,t.id]}),
+  check('work_triage',sql`(not ${t.triageAccepted} and ${t.snoozedUntil} is null) or (${t.kind}='ticket' and (not ${t.triageAccepted} or ${t.snoozedUntil} is null))`),
+  check('work_duplicate',sql`${t.duplicateOf} is null or (${t.kind}='ticket' and ${t.duplicateOf}<>${t.id} and ${t.stage} is not distinct from 'cancelled')`),
   check('work_stage',sql`${t.stage} in ('backlog','in_review','cancelled')`),
   check('work_blockers',sql`cardinality(${t.blockers}) <= 24`),
   index('work_parent_idx').on(t.projectId,t.parentId),
@@ -223,3 +231,137 @@ export const issueSubscriptions=pgTable('issue_subscriptions',{
   actor:varchar('actor',{length:255}).notNull(),
   item:uuid('item').notNull().references(()=>projectWork.id,{onDelete:'cascade'}),
 },t=>[uniqueIndex('issue_subscription_actor_item').on(t.actor,t.item)]).enableRLS()
+
+export const issueAlerts = pgTable('issue_alerts', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  item: uuid('item').notNull().references(() => projectWork.id, {onDelete:'cascade'}),
+  recipient: varchar('recipient',{length:255}).notNull(),
+  kind: varchar('kind',{length:16}).notNull(),
+  detail: varchar('detail',{length:160}).notNull(),
+  source: text('source').notNull(),
+  created: timestamp('created',{withTimezone:true}).defaultNow().notNull(),
+  seen: timestamp('seen',{withTimezone:true}),
+}, t => [
+  check('alert_kind',sql`${t.kind} in ('assignment','status','priority','due','mention','reply','comment')`),
+  uniqueIndex('alert_source').on(t.item,t.recipient,t.kind,t.source),
+  index('alert_history').on(t.recipient,t.created,t.id),
+]).enableRLS()
+
+export const alertPrefs = pgTable('alert_preferences',{
+  org: uuid('org').notNull().references(()=>organizations.id,{onDelete:'cascade'}),
+  actor: varchar('actor',{length:255}).notNull(),
+  muted: text('muted').array().notNull().default(sql`'{}'`),
+},t=>[uniqueIndex('alert_preferences_key').on(t.org,t.actor)]).enableRLS()
+
+export const pushDevices = pgTable('push_devices',{
+  id: uuid('id').defaultRandom().primaryKey(),
+  org: uuid('org').notNull().references(()=>organizations.id,{onDelete:'cascade'}),
+  actor: varchar('actor',{length:255}).notNull(),
+  endpoint: varchar('endpoint',{length:1800}).notNull(),
+  cursor: timestamp('cursor_at',{withTimezone:true}).defaultNow().notNull(),
+  retry: timestamp('retry_at',{withTimezone:true}).defaultNow().notNull(),
+  attempts: integer('attempts').default(0).notNull(),
+},t=>[uniqueIndex('push_device_key').on(t.org,t.endpoint),index('push_actor').on(t.actor,t.org)]).enableRLS()
+
+export const workspaceTeams = pgTable('workspace_teams', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  orgId: uuid('org_id').notNull().references(()=>organizations.id,{onDelete:'cascade'}),
+  name: varchar('name',{length:64}).notNull(),
+  members: uuid('members').array().notNull(),
+  revision: integer('revision').notNull().default(1),
+}, t=>[uniqueIndex('team_name_unique').on(t.orgId,sql`lower(${t.name})`)]).enableRLS()
+
+export const issueCounters = pgTable('issue_counters', {
+  orgId: uuid('org_id').primaryKey().references(()=>organizations.id,{onDelete:'cascade'}),
+  lastNumber: integer('last_number').notNull(),
+}).enableRLS()
+
+export const issueReferences = pgTable('issue_references', {
+  item: uuid('item').primaryKey().references(()=>projectWork.id,{onDelete:'cascade'}),
+  orgId: uuid('org_id').notNull().references(()=>organizations.id,{onDelete:'cascade'}),
+  number: integer('number').notNull(),
+  creator: varchar('creator',{length:255}),
+},t=>[uniqueIndex('org_issue_number').on(t.orgId,t.number)]).enableRLS()
+
+export const projectViews = pgTable('project_views',{
+  id:uuid('id').defaultRandom().primaryKey(),
+  projectId:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  name:varchar('name',{length:40}).notNull(),
+  layout:jsonb('layout').$type<import('../../shared/schemas/project-view').SharedView>().notNull(),
+},t=>[uniqueIndex('project_view_name').on(t.projectId,sql`lower(${t.name})`)]).enableRLS()
+
+export const projectRecords=pgTable('project_records',{
+  id:uuid('id').primaryKey(),
+  projectId:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  revision:integer('revision').notNull(),
+  content:jsonb('content').$type<Omit<import('../../shared/schemas/project-record').ProjectRecord,'id'|'revision'>>().notNull(),
+  updatedAt:timestamp('updated_at',{withTimezone:true}).defaultNow().notNull(),
+},t=>[index('project_records_order').on(t.projectId,t.updatedAt)]).enableRLS()
+
+export const documentHistory=pgTable('workspace_document_history',{
+  document:uuid('document').notNull().references(()=>workspaceDocuments.id,{onDelete:'cascade'}),
+  revision:integer('revision').notNull(),
+  title:varchar('title',{length:120}).notNull(),
+  body:text('body').notNull(),
+  savedAt:timestamp('saved_at',{withTimezone:true}).notNull(),
+},t=>[uniqueIndex('doc_revision_unique').on(t.document,t.revision)]).enableRLS()
+
+export const issueEvents=pgTable('issue_events',{
+  id:uuid('id').primaryKey().defaultRandom(),
+  item:uuid('item').notNull().references(()=>projectWork.id,{onDelete:'cascade'}),
+  at:timestamp('at',{withTimezone:true}).default(sql`clock_timestamp()`).notNull(),
+  revision:integer('revision').notNull(),
+  actor:varchar('actor',{length:255}),
+  before:varchar('before',{length:16}),
+  after:varchar('after',{length:16}).notNull(),
+  points:integer('points'),
+  changed:text('changed').array().notNull(),
+},t=>[index('issue_event_lookup').on(t.item,t.at)]).enableRLS()
+
+export const teamSpaces = pgTable('team_spaces',{
+  id:uuid().primaryKey().references(()=>workspaceTeams.id).references(()=>orgProjects.id),
+  orgId:uuid('org_id').notNull().references(()=>organizations.id,{onDelete:'cascade'}),
+  prefix:varchar({length:6}).notNull(),
+  guests:uuid().array().notNull(),
+  private:integer().notNull(),
+  config:jsonb(),
+  counter:integer().notNull().default(0),
+},t=>[uniqueIndex('team_prefix_unique').on(t.orgId,t.prefix),
+  check('team_prefix_format',sql`${t.prefix} ~ '^[A-Z]{2,6}$' and ${t.prefix} <> 'TF' and ${t.private} in (0,1)`)]).enableRLS()
+
+export const teamNumbers=pgTable('team_numbers',{
+  item:uuid().primaryKey().references(()=>projectWork.id,{onDelete:'cascade'}),
+  team:uuid().notNull().references(()=>teamSpaces.id,{onDelete:'cascade'}),
+  number:integer().notNull(),
+},t=>[uniqueIndex('team_sequence').on(t.team,t.number)]).enableRLS()
+
+// Delegations end automatically when editor access is removed.
+export const teamManagers = pgTable('team_managers', {
+  team: uuid().notNull().references(()=>teamSpaces.id,{onDelete:'cascade'}),
+  member: uuid().notNull(),
+},t=>[
+  uniqueIndex('team_manager_unique').on(t.team,t.member),
+  foreignKey({columns:[t.team,t.member],foreignColumns:[projectEditors.projectId,projectEditors.memberId]}).onDelete('cascade'),
+]).enableRLS()
+
+// The issue retains its owning team, number, discussion and hierarchy when assigned to a project.
+export const issueProjects = pgTable('issue_projects',{
+  issue: uuid().primaryKey().references(()=>teamNumbers.item,{onDelete:'cascade'}),
+  project: uuid().notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+},t=>[index('linked_project_idx').on(t.project)]).enableRLS()
+
+export const projectSchedules=pgTable('project_schedules',{
+  id:uuid('id').primaryKey(),
+  project:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  actor:varchar('actor',{length:255}).notNull(),
+  kind:varchar('kind',{length:8}).$type<'ticket'|'sprint'>().notNull(),
+  title:varchar('title',{length:140}).notNull(),
+  interval:integer('interval_days').$type<1|7|14|28>().notNull(),
+  next:date('next_date').notNull(),
+  previous:uuid('previous'),
+  history:jsonb('history').$type<import('../../shared/schemas/schedules').Schedule['history']>().notNull().default([]),
+},t=>[
+  index('schedule_due').on(t.next,t.id),
+  uniqueIndex('single_cycle_schedule').on(t.project).where(sql`${t.kind}='sprint'`),
+  check('schedule_interval',sql`${t.kind} in ('sprint','ticket') and (${t.interval} in (7,14,28) or (${t.interval}=1 and ${t.kind}='ticket'))`),
+]).enableRLS()

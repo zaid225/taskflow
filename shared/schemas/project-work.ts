@@ -3,12 +3,22 @@ import { z } from 'zod'
 import { taskPriorities, taskStatuses, type TaskStatus } from './tasks'
 
 export const workKinds = ['ticket', 'sprint', 'epic'] as const
+export const issuePageQuery = z.strictObject({
+  after: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  search: z.string().trim().max(120).refine(text => !text.includes('\0')).optional(),
+  status: z.enum(issueStatuses).optional(),
+  priority: z.enum(taskPriorities).optional(),
+})
+export type IssuePageQuery = z.infer<typeof issuePageQuery>
+
 export const newProject = z.strictObject({id: z.uuid(), name: z.string().trim().min(2).max(100)})
 const issueLabels = z.array(z.string().trim().min(1).max(32).regex(/^[^,]+$/)).max(8)
-export const newWork = z.strictObject({labels:issueLabels.optional(), id: z.uuid(), kind: z.enum(workKinds), title: z.string().trim().min(3).max(160)})
+export const newWork = z.strictObject({backlog:z.literal(true).optional(),description:z.string().trim().max(2000).optional(),labels:issueLabels.optional(), id: z.uuid(), kind: z.enum(workKinds), title: z.string().trim().min(3).max(160)})
+export const createWork=newWork.extend({expectedTeam:z.uuid().optional()})
 export const statusChange = z.strictObject({status: z.enum(taskStatuses)})
 export const projectAccess = z.strictObject({member: z.uuid(), grant: z.boolean()})
-export interface OrgProject {id: string; name: string; status: TaskStatus}
+export interface OrgProject {team?:boolean;id: string; name: string; status: TaskStatus}
 export const issueFields = z.strictObject({
   title: newWork.shape.title,
   ...links,
@@ -20,14 +30,17 @@ export const issueFields = z.strictObject({
   dueDate: z.iso.date().nullable(),
   points: z.int().min(0).max(100).nullable(),
   labels: issueLabels,
+  lane:z.uuid().optional(),
+  linkedProject:z.uuid().nullable().optional(),
   revision: z.int().positive(),
 }).refine(v => !v.startDate || !v.dueDate || v.startDate <= v.dueDate, {
   message: 'Due date must be on or after the start date.', path: ['dueDate'],
 })
-export const workChange = z.union([issueFields, statusChange.extend({ status:z.enum(issueStatuses), revision: z.int().positive().optional() })])
+export const workChange = z.union([issueFields, statusChange.extend({ lane:z.uuid().optional(),status:z.enum(issueStatuses), revision: z.int().positive().optional() })])
 export type WorkChange = z.infer<typeof workChange>
-export type WorkItem = z.infer<typeof newWork> & z.infer<typeof issueFields> & { sprint?:string|null; epic?:string|null }
-export interface ProjectContents {images?:boolean; reviews?:boolean;advanced?:boolean; following?:string[];rules?:import('./workspace-tools').WorkflowSettings; items: WorkItem[]; members: string[]}
+export type WorkItem = z.infer<typeof newWork> & Omit<z.infer<typeof issueFields>,'lane'> & { triageAccepted?:boolean;snoozedUntil?:string|null;lane?:string|null;duplicateOf?:string|null; issueKey?:string|null; issueNumber?:number|null; createdByMe?:boolean; sprint?:string|null; epic?:string|null }
+export interface Contribution {id:string;title:string;team:string;name:string;key:string;status:WorkItem['status']}
+export interface ProjectContents {schedules?:boolean;githubSlug?:string;contributions?:Contribution[];manageRules?:boolean;team?:boolean;views?:import('./project-view').ProjectView[];images?:boolean; reviews?:boolean;advanced?:boolean; following?:string[];rules?:import('./workspace-tools').WorkflowSettings; items: WorkItem[]; members: string[]}
 
 export const repositoryName = z.string().max(140).regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$/)
 export const connectRepo = z.strictObject({ repository: repositoryName.nullable() })
@@ -43,12 +56,29 @@ export const commentInput = z.strictObject({
 })
 export type CommentInput = z.infer<typeof commentInput>
 export type IssueComment = CommentInput & { author:string; createdAt:string }
-export type WorkspaceIssue = Pick<WorkItem,'id'|'title'|'status'|'priority'|'dueDate'|'startDate'|'kind'|'assignee'|'labels'> & {project:string; projectId:string}
-export type InboxEntry = Pick<IssueComment,'id'|'body'|'createdAt'> & {following?:boolean;read:boolean;projectId:string;project:string;itemId:string;title:string}
+export type WorkspaceIssue = Pick<WorkItem,'triageAccepted'|'snoozedUntil'|'issueKey'|'issueNumber'|'createdByMe'|'id'|'title'|'status'|'priority'|'dueDate'|'startDate'|'kind'|'assignee'|'labels'> & {revision?:number;project:string; projectId:string; following?:boolean|null; lastComment?:string|null}
+export type InboxEntry = Pick<IssueComment,'id'|'body'|'createdAt'> & {kind?:import('./notifications').AlertKind;following?:boolean;read:boolean;projectId:string;project:string;itemId:string;title:string}
 
+export const duplicateIssue=z.strictObject({target:z.uuid(),revision:z.int().positive()})
 export const rollover = z.strictObject({
+  closeRevision:z.int().positive().optional(),
   source:z.uuid(),
   target:z.uuid(),
   tickets:z.array(z.uuid()).min(1).max(80),
 }).refine(input=>input.source!==input.target && new Set(input.tickets).size===input.tickets.length)
 export type Rollover = z.infer<typeof rollover>
+
+const intakeAction=z.enum(['accept','snooze','restore'])
+export type IntakeAction=z.infer<typeof intakeAction>
+
+export const bulkIssues = z.strictObject({
+  items: z.array(z.strictObject({id:z.uuid(), revision:issueFields.shape.revision}))
+    .min(1).max(50).refine(rows=>new Set(rows.map(row=>row.id)).size===rows.length),
+  change: z.union([
+    z.strictObject({triage:intakeAction}),
+    z.strictObject({status:issueFields.shape.status,lane:z.uuid().optional()}),
+    z.strictObject({priority:issueFields.shape.priority}),
+    z.strictObject({assignee:issueFields.shape.assignee}),
+  ]),
+})
+export type BulkIssues = z.infer<typeof bulkIssues>

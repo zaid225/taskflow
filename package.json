@@ -4,6 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "dev:teams": "node scripts/team-preview.mjs",
+    "dev:gemini": "TASKFLOW_LOCAL_GEMINI=google/gemini-2.5-flash-lite npm run dev",
     "dev": "VITE_ORGANIZATIONS_ENABLED=${VITE_ORGANIZATIONS_ENABLED:-true} NODE_EXTRA_CA_CERTS=${NODE_EXTRA_CA_CERTS:-./prod-ca-2021.crt} vite",
     "build": "npm run typecheck && vite build",
     "build:release": "VITE_ORGANIZATIONS_ENABLED=true npm run build",
@@ -14,6 +16,8 @@
     "db:migrate": "drizzle-kit migrate",
     "test": "vitest run",
     "typecheck": "npm run cf:types && tsc -b",
+    "check:integrations": "node scripts/check-integrations.mjs",
+    "check:notifications": "node scripts/check-notifications.mjs",
     "test:worker": "node scripts/smoke-worker.mjs"
   },
   "dependencies": {

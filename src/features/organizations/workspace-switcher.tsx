@@ -1,24 +1,19 @@
+import { TeamLinks } from './team-spaces'
 import { WorkspaceLogo } from './workspace-settings'
-import { useAuth } from '@clerk/react'
-import { Building2, SlidersHorizontal, Tags, Route, ListFilter, ListChecks, FileText, CreditCard, Layers, CircleDot, Inbox, Settings, Check, ChevronsUpDown, FolderKanban, Plus, Users } from 'lucide-react'
-import { Link, useMatch, useSearchParams } from 'react-router'
+import { useContext } from 'react'
+import { InboxContext } from './use-inbox'
+import { Search, Building2, SlidersHorizontal, Tags, Route, ListFilter, ListChecks, FileText, CreditCard, Layers, CircleDot, Inbox, Settings, Check, ChevronsUpDown, FolderKanban, Plus, Users } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar'
-import { useProjects, useWorkspaces } from './use-workspaces'
+import { useSpaces,useProjects, remembered, useCurrentWorkspace } from './use-workspaces'
 
 export function WorkspaceSwitcher({ close }: { close: () => void }) {
-  const { userId } = useAuth()
+  const { userId, match, list, orgs, preference, current } = useCurrentWorkspace()
+  const inbox = useContext(InboxContext)
   const { isMobile, openMobile } = useSidebar()
-  const match = useMatch('/organizations/:orgId')
   const [params] = useSearchParams()
-  const list = useWorkspaces()
-  const orgs = list.isSuccess ? list.data : []
-  const preference = 'taskflow:workspace:v1:' + userId
-  function remembered(key: string) {
-    try { return sessionStorage.getItem(key) } catch { return null }
-  }
-  const current = match ? orgs.find(org => org.id === match.params.orgId)
-    : orgs.find(org => org.id === remembered(preference)) ?? orgs.find(org => org.ownerId === userId)
+  const spaces=useSpaces(current?.id,userId)
   const projects = useProjects(current?.id)
   const rows = projects.isSuccess ? projects.data : []
   const activeTab=params.get('view')==='work'?(params.get('tab')??'My issues'):null
@@ -55,11 +50,14 @@ export function WorkspaceSwitcher({ close }: { close: () => void }) {
     </SidebarMenuItem>
     {current && <>
       {[
-        {tab:'Inbox',icon:Inbox}, {tab:'My issues',icon:CircleDot}, {tab:'All issues',icon:ListChecks},
+        {tab:'Search',icon:Search},{tab:'Inbox',icon:Inbox}, {tab:'My issues',icon:CircleDot}, {tab:'All issues',icon:ListChecks},
         {tab:'Triage',icon:ListFilter},{tab:'All projects',icon:Layers},{tab:'Roadmap',icon:Route},{tab:'Labels',icon:Tags},
       ].map(({tab,icon:Icon})=><SidebarMenuItem key={tab}>
         <SidebarMenuButton asChild tooltip={tab} isActive={!!match && activeTab===tab}>
-          <Link to={base+'?view=work&tab='+encodeURIComponent(tab)} onClick={close}><Icon/><span>{tab}</span></Link>
+          <Link to={base+'?view=work&tab='+encodeURIComponent(tab)} onClick={close}><Icon/><span>{tab}</span>
+            {tab==='Inbox' && inbox.scope===userId+':'+current.id && inbox.unread>0 &&
+              <span className="ml-auto rounded-full bg-primary px-1.5 text-xs tabular-nums text-primary-foreground" aria-label={inbox.unread+' unread notifications'}>{inbox.unread}</span>}
+          </Link>
         </SidebarMenuButton>
       </SidebarMenuItem>)}
       <SidebarMenuItem><SidebarMenuButton asChild tooltip="Documents" isActive={!!match && params.get('view')==='documents'}>
@@ -70,12 +68,13 @@ export function WorkspaceSwitcher({ close }: { close: () => void }) {
         {current.ownerId === userId && <Link aria-label="Create project" className="rounded p-1 hover:bg-muted" onClick={close} to={base + '?new=project'}><Plus className="size-4" /></Link>}
       </li>
       <li className="max-h-44 overflow-y-auto"><SidebarMenu>
-        {rows.map(p => <SidebarMenuItem key={p.id}>
+        {rows.filter(p=>!spaces.data?.some(s=>s.id===p.id)).map(p => <SidebarMenuItem key={p.id}>
           <SidebarMenuButton asChild isActive={p.id === selected} tooltip={p.name}>
             <Link onClick={close} to={base + '?project=' + p.id}><FolderKanban /><span>{p.name}</span></Link>
           </SidebarMenuButton>
         </SidebarMenuItem>)}
       </SidebarMenu></li>
+      {!!spaces.data?.length && <TeamLinks spaces={spaces.data} base={base} close={close}/>}
       <li className="mt-2 border-t pt-2 group-data-[collapsible=icon]:hidden"><span className="px-2 text-xs font-medium text-muted-foreground">Workspace settings</span></li>
       <SidebarMenuItem><SidebarMenuButton asChild tooltip="Settings" isActive={!!match && params.get('view')==='settings'}>
         <Link to={base+'?view=settings'} onClick={close}><Settings/><span>General</span></Link>

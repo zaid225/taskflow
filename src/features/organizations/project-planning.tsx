@@ -1,3 +1,5 @@
+import { localDateKey } from '@/features/tasks/data/calendar-dates'
+import { planningPeriod } from './issue-tools'
 import { SprintCapacity } from './sprint-capacity'
 import { workload } from './issue-tools'
 import { useState } from 'react'
@@ -102,18 +104,29 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
   const tickets = items.filter(i=>i.kind==='ticket')
   const links = new Map(plan.tickets.map(t=>[t.ticket,t]))
   const parents = items.filter(i=>i.kind===group)
+  const [period,setPeriod]=useState('All')
+  const today=localDateKey(new Date())
+  const filtering=group==='sprint' && period!=='All'
+  const shown=filtering?parents.filter(p=>planningPeriod(p,today)===period):[...parents,null]
   return <section className="space-y-4">
     <div className="flex gap-2">{(['sprint','epic'] as const).map(field=>
       <Button key={field} variant={group===field?'secondary':'ghost'} aria-pressed={group===field} onClick={()=>setGroup(field)}>
         {field==='sprint'?'Sprints':'Epics'}
       </Button>)}</div>
-    {[...parents,null].map(parent=>{
+    {group==='sprint' && <label className="flex items-center gap-2 text-sm">Cycle window
+      <TaskSelect className="w-auto" value={period} onChange={e=>setPeriod(e.target.value)}>
+        {['All','Current','Upcoming','Overdue','Unscheduled','Closed'].map(value=><option key={value}>{value}</option>)}
+      </TaskSelect>
+    </label>}
+    {!shown.length && <p role="status">No sprints in this window.</p>}
+    {shown.map(parent=>{
       const rows = tickets.filter(t=>(links.get(t.id)?.[group]??null)===(parent?.id??null))
       const load = workload(rows)
       const done = rows.filter(t=>t.status==='done').length
       return <section key={parent?.id??'unplanned'} className="overflow-hidden rounded-xl border bg-card">
         <header className="flex flex-wrap items-center gap-3 bg-muted px-4 py-3">
           <h3 className="font-semibold">{parent ? <button className="control-focus hover:underline" onClick={()=>open(parent)}>{parent.title}</button> : (group==='sprint'?'Backlog':'Without an epic')}</h3>
+          {parent && group==='sprint' && <span className="text-xs text-muted-foreground">{planningPeriod(parent,today)}</span>}
           {parent?.startDate && <span className="text-xs">Starts {parent.startDate}</span>}
           {parent?.dueDate && <span className="text-xs">Due {parent.dueDate}</span>}
           {parent && <StatusBadge status={parent.status}/>}
@@ -126,7 +139,7 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
         {parent && group==='sprint' && <SprintCapacity storageKey={preferenceKey+':'+parent.id}
           points={rows.reduce((sum,row)=>sum+(row.points??0),0)} unestimated={rows.filter(row=>row.points==null).length}/>}
         {parent && group==='sprint' && rows.length>done && <SprintMove
-          source={parent.id} rows={rows.filter(row=>row.status!=='done'&&row.status!=='cancelled')}
+          source={parent} rows={rows.filter(row=>row.status!=='done'&&row.status!=='cancelled')}
           targets={parents.filter(p=>p.id!==parent.id && p.status!=='done'&&p.status!=='cancelled')} update={update}/>}
         {!rows.length && <p className="p-4 text-sm text-muted-foreground">No tickets here yet.</p>}
         {rows.map(t=>{
@@ -149,11 +162,11 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
 }
 
 function SprintMove({source,rows,targets,update}:Pick<Props,'update'> & {
-  source:string;rows:WorkItem[];targets:WorkItem[]
+  source:WorkItem;rows:WorkItem[];targets:WorkItem[]
 }) {
   const [target,setTarget]=useState('')
   const destination=targets.find(item=>item.id===target)
-  if(!targets.length) return null
+  if(!targets.length||!rows.length) return null
   const batch=rows.slice(0,80)
   return <details className="border-b px-4 py-2 text-sm">
     <summary className="control-focus cursor-pointer text-primary">Move unfinished tickets</summary>
@@ -166,9 +179,15 @@ function SprintMove({source,rows,targets,update}:Pick<Props,'update'> & {
       </label>
       <Button size="sm" disabled={!destination} onClick={()=>{
         if(destination && window.confirm('Move '+batch.length+' unfinished tickets to '+destination.title+'?')){
-          update('/rollover',{source,target,tickets:batch.map(t=>t.id)})
+          update('/rollover',{source:source.id,target,tickets:batch.map(t=>t.id)})
         }
       }}>Move {batch.length} tickets</Button>
+      {source.status!=='done' && source.status!=='cancelled' && rows.length<=80 &&
+        <Button variant="outline" size="sm" disabled={!destination} onClick={()=>{
+          if(destination && window.confirm('Close '+source.title+' and move all '+rows.length+' unfinished tickets to '+destination.title+'?')){
+            update('/rollover',{source:source.id,target,tickets:rows.map(t=>t.id),closeRevision:source.revision})
+          }
+        }}>Close cycle and roll over</Button>}
     </div>
     <p className="mt-2 text-xs text-muted-foreground">{rows.length>80?'First 80 only. ':''}Completed tickets stay in this sprint. Epic assignments stay unchanged.</p>
     <ul className="my-2 max-h-32 overflow-auto text-xs">{batch.map(t=><li key={t.id} className="wrap-anywhere">{t.title}</li>)}</ul>

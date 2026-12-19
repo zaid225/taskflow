@@ -21,27 +21,48 @@ export function LabelDot({name,labels}:{name:string;labels?:WorkflowSettings['la
 type Props={org:string;items:WorkspaceIssue[];search:string}
 export function ProjectDirectory({org,items,search}:Props) {
   const projects=useProjects(org)
+  const [sort,setSort]=useState('Name')
+  const blank={total:0,done:0,high:0,next:''}
   if(projects.isPending) return <p role="status">Loading projects…</p>
   if(projects.isError) return <Button onClick={()=>void projects.refetch()}>Retry projects</Button>
-  const totals=new Map<string,{total:number;done:number}>()
+  const totals=new Map<string,typeof blank>()
   for(const item of items) {
     if(item.kind!=='ticket'||item.status==='cancelled') continue
-    const count=totals.get(item.projectId)??{total:0,done:0}
+    const count=totals.get(item.projectId)??{...blank}
     count.total++
     if(item.status==='done') count.done++
+    else {
+      if(item.priority==='high') count.high++
+      if(item.dueDate && (!count.next || item.dueDate<count.next)) count.next=item.dueDate
+    }
     totals.set(item.projectId,count)
   }
   const rows=projects.data.filter(p=>p.name.toLowerCase().includes(search.toLowerCase()))
+  rows.sort((a,b)=>{
+    const x=totals.get(a.id)??blank
+    const y=totals.get(b.id)??blank
+    if(sort==='Next due') return (x.next||'9999-99-99').localeCompare(y.next||'9999-99-99')
+    if(sort==='High priority') return y.high-x.high
+    if(sort==='Open issues') return (y.total-y.done)-(x.total-x.done)
+    return a.name.localeCompare(b.name)
+  })
   if(!rows.length) return <p>No matching projects.</p>
   return <div className="divide-y text-sm">
-    <div className="hidden grid-cols-[1fr_7rem_10rem_8rem] gap-4 px-3 py-2 text-xs text-muted-foreground lg:grid">
-      <span>Project</span><span>Issues</span><span>Completion</span><span>Status</span>
+    <label className="flex items-center justify-end gap-2 pb-2 text-xs text-muted-foreground">Sort projects
+      <TaskSelect className="w-auto" value={sort} onChange={e=>setSort(e.target.value)}>
+        {['Name','Next due','High priority','Open issues'].map(name=><option key={name}>{name}</option>)}
+      </TaskSelect>
+    </label>
+    <div className="hidden grid-cols-[minmax(0,1fr)_6rem_6rem_5rem_8rem_7rem] gap-4 px-3 py-2 text-xs text-muted-foreground lg:grid">
+      <span>Project</span><span>Next due</span><span>High priority</span><span>Issues</span><span>Completion</span><span>Status</span>
     </div>
     {rows.map(p=>{
-      const {total,done}=totals.get(p.id)??{total:0,done:0}
+      const {total,done,next,high}=totals.get(p.id)??{...blank}
       return <Link key={p.id} to={'/organizations/'+org+'?project='+p.id}
-        className="control-focus grid grid-cols-[1fr_auto] items-center gap-3 rounded-lg px-3 py-4 hover:bg-muted lg:grid-cols-[1fr_7rem_10rem_8rem] lg:gap-4">
+        className="control-focus grid grid-cols-[1fr_auto] items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-muted lg:grid-cols-[minmax(0,1fr)_6rem_6rem_5rem_8rem_7rem] lg:gap-4">
         <span className="flex items-center gap-3 font-medium wrap-anywhere"><Box className="size-4 shrink-0 text-primary"/>{p.name}</span>
+        <span className="text-xs tabular-nums text-muted-foreground"><span className="lg:sr-only">Next due </span>{next?<time dateTime={next}>{next}</time>:'—'}</span>
+        <span className="tabular-nums">{high} <span className="lg:sr-only">high priority</span></span>
         <span className="tabular-nums">{total} <span className="lg:sr-only">issues</span></span>
         <span className="flex items-center gap-2 text-xs tabular-nums">
           {total ? <><progress aria-label={p.name+' completion'} className="h-2 w-20 accent-primary" value={done} max={total}/>{Math.round(done/total*100)}%</> : 'No issues'}

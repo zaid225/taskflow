@@ -211,7 +211,7 @@ export function PlanningPanel({ canvas, userId, getToken, canvasSelection, disab
           </details>}
           {available && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={consent} onChange={event => setConsent(event.target.checked)} />
-            Send this brief to OpenAI and allow one potentially billable request.
+            Send the brief and selected workflow context to OpenRouter and its model provider and allow one potentially billable request.
           </label>}
           <div className="flex flex-wrap gap-2">
             {(Object.keys(labels) as PlanningAction[]).map(action => <Button key={action} type="button"

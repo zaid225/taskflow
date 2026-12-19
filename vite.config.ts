@@ -13,7 +13,14 @@ export default defineConfig(({ command, isPreview }) => ({
     cloudflare({
       config(worker) {
         // Object overrides merge arrays, so clear the binding on the resolved dev config.
-        if (command === 'serve' && !isPreview) worker.hyperdrive = []
+        if (command === 'serve' && !isPreview) {
+          worker.hyperdrive = []
+          worker.vars = {
+            ...worker.vars,
+            ...(process.env.TASKFLOW_LOCAL_GEMINI ? { LOCAL_GEMINI_MODEL: process.env.TASKFLOW_LOCAL_GEMINI } : {}),
+            ...(process.env.TASKFLOW_TEAM_PREVIEW === 'ready' ? { LOCAL_TEAM_PREVIEW: 'true' } : {}),
+          }
+        }
       },
     }),
   ],

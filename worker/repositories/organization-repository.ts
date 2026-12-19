@@ -7,6 +7,10 @@ import type { Organization } from '../../shared/schemas/organizations'
 export function organizationRepository(tx: TaskTransaction, actor: string) {
   const fields = { id: organizations.id, name: organizations.name, ownerId: organizations.ownerId }
   return {
+    audit:async(id:string,before:string)=>(await tx.execute<{seq:string;actor:string|null;resource:string;operation:string;target:string|null;at:string}>(sql`
+      select seq::text, actor, resource, operation, target, occurred_at as at
+      from public.workspace_audit a where org_id=${id}::uuid and a.seq < ${before}::bigint
+      order by a.seq desc limit 50`)).rows,
     settings: async (id: string) => (await tx.select({ name: organizations.name, description: organizations.description })
       .from(organizations).where(eq(organizations.id, id)))[0],
     saveSettings: (id: string, input: WorkspaceSettings) => tx.update(organizations).set(input).where(eq(organizations.id, id)).returning({ id: organizations.id }),

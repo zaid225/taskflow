@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { WorkspaceNotifications } from '@/features/organizations/workspace-notifications'
+import { Fragment, useEffect, useRef } from 'react'
 import { matchPath, Outlet, useLocation } from 'react-router'
 import { activeNavigationPath, navigation } from '@/app/navigation'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -9,7 +10,7 @@ import { AppSidebar } from './app-sidebar'
 function organizationTitle(search:string) {
   const params=new URLSearchParams(search)
   const tab=params.get('tab')??'My issues'
-  if(params.get('view')==='work' && ['My issues','All issues','All projects','Labels','Inbox','Triage','Roadmap'].includes(tab)) return tab
+  if(params.get('view')==='work' && ['My issues','All issues','All projects','Labels','Inbox','Triage','Roadmap','Search'].includes(tab)) return tab
   switch(params.get('view')){
     case 'people': return 'Members'
     case 'settings': return 'Workspace settings'
@@ -30,7 +31,9 @@ export function AppShell({ authenticated = false }: { authenticated?: boolean })
     document.title = `${title} | TaskFlow`
   }, [title])
 
+  const Notifications = authenticated && import.meta.env.VITE_ORGANIZATIONS_ENABLED === 'true' ? WorkspaceNotifications : Fragment
   return (
+    <Notifications>
     <TooltipProvider>
       <SidebarProvider>
         <a href="#workspace" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:p-2">
@@ -45,5 +48,6 @@ export function AppShell({ authenticated = false }: { authenticated?: boolean })
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>
+    </Notifications>
   )
 }

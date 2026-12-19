@@ -1,6 +1,7 @@
+import { useMatch } from 'react-router'
 import { useAuth } from '@clerk/react'
 import { useQuery } from '@tanstack/react-query'
-import type { Organization } from '../../../shared/schemas/organizations'
+import type { Space, Organization } from '../../../shared/schemas/organizations'
 import type { OrgProject } from '../../../shared/schemas/project-work'
 
 export type Workspace = Organization & { ownerId: string }
@@ -45,4 +46,25 @@ export function useProjects(org?: string) {
     queryFn: () => api<OrgProject[]>('/' + org + '/projects'),
     enabled: !!org, retry: false, staleTime: 5_000, gcTime: 0, refetchInterval: 15_000,
   })
+}
+
+export function remembered(key: string) {
+  try { return sessionStorage.getItem(key) } catch { return null }
+}
+
+export function useCurrentWorkspace() {
+  const { userId } = useAuth()
+  const match = useMatch('/organizations/:orgId')
+  const list = useWorkspaces()
+  const orgs = list.isSuccess ? list.data : []
+  const preference = 'taskflow:workspace:v1:' + userId
+  const current = match ? orgs.find(org => org.id === match.params.orgId)
+    : orgs.find(org => org.id === remembered(preference)) ?? orgs.find(org => org.ownerId === userId)
+  return { userId, match, list, orgs, preference, current }
+}
+
+export function useSpaces(org?:string,user?:string|null){
+  const api=useOrganizationApi()
+  return useQuery({queryKey:['project-work',user,org,'spaces'],enabled:!!org&&!!user,
+    queryFn:()=>api<Space[]|null>('/'+org+'/spaces'),gcTime:0,retry:false,refetchInterval:30000})
 }

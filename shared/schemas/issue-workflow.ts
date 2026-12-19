@@ -1,3 +1,4 @@
+import type { WorkItem } from './project-work'
 import { z } from 'zod'
 
 export const issueStatuses=['backlog','todo','in_progress','in_review','done','cancelled'] as const
@@ -42,4 +43,33 @@ export function validRelations(items:Node[],change:Node) {
     if(!degree.get(id)) queue.push(id)
   }
   return queue.length===nodes.size
+}
+
+// Accumulate each subtree once, including descendants outside the current filter.
+export function hierarchy(items:WorkItem[]){
+  const index=new Map(items.map(item=>[item.id,item]))
+  const stats=new Map(items.map(item=>[item.id,{done:0,total:0,pending:0}]))
+  for(const item of items){
+    const parent=item.parentId && stats.get(item.parentId)
+    if(parent)parent.pending++
+  }
+  const leaves=items.filter(item=>!stats.get(item.id)!.pending)
+  for(const item of leaves){
+    const parent=item.parentId && stats.get(item.parentId)
+    if(!parent)continue
+    const children=stats.get(item.id)!
+    parent.total+=children.total+Number(item.status!=='cancelled')
+    parent.done+=children.done+Number(item.status==='done')
+    if(!--parent.pending)leaves.push(index.get(item.parentId!)!)
+  }
+  return {index,stats}
+}
+
+export function completionBlocked(items:WorkItem[],selected:Set<string>){
+  const {index,stats}=hierarchy(items)
+  return items.some(item=>{
+    if(item.kind!=='ticket'||!selected.has(item.id))return false
+    const children=stats.get(item.id)!
+    return children.total!==children.done || item.blockers?.some(id=>index.get(id)?.status!=='done')
+  })
 }

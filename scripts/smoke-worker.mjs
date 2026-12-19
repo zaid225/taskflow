@@ -16,12 +16,16 @@ try {
 
   const id = '10000000-0000-4000-8000-000000000001'
   for (const [method, path] of [
+    ['POST', '/organizations/' + id + '/projects/' + id + '/mcp'],
+    ['POST', '/organizations/' + id + '/projects/' + id + '/github/start'],
     ['GET', '/tasks'], ['GET', '/tasks/stats'], ['GET', '/tasks/' + id],
     ['POST', '/tasks'], ['PATCH', '/tasks/reorder'],
     ['PATCH', '/tasks/' + id], ['DELETE', '/tasks/' + id],
     ['GET', '/tasks/' + id + '/subtasks'], ['POST', '/tasks/' + id + '/subtasks'],
     ['PATCH', '/tasks/' + id + '/subtasks/' + id], ['DELETE', '/tasks/' + id + '/subtasks/' + id],
     ['GET', '/tasks/' + id + '/discussion'], ['POST', '/tasks/' + id + '/discussion'],
+    ['GET', '/organizations/' + id + '/spaces'], ['GET', '/organizations/' + id + '/spaces/' + id + '/preview'],
+    ['PUT', '/organizations/' + id + '/spaces/' + id + '/rules'],
     ['GET', '/organizations/' + id + '/settings'], ['PUT', '/organizations/' + id + '/logo'],
     ['GET', '/organizations/' + id + '/projects/' + id + '/logo'],
     ['DELETE', '/organizations/' + id + '/projects/' + id + '/logo'],
@@ -31,6 +35,12 @@ try {
     ['GET', '/organizations/' + id + '/documents'], ['PUT', '/organizations/' + id + '/documents'],
     ['GET', '/organizations/' + id + '/documents/' + id], ['POST','/organizations/' + id + '/inbox/read'],
     ['GET', '/organizations/' + id + '/rules'], ['PUT', '/organizations/' + id + '/rules'],
+    ['GET', '/organizations/' + id + '/notifications'], ['POST', '/organizations/' + id + '/notifications/read'],
+    ['PUT', '/organizations/' + id + '/notifications/settings'], ['GET', '/organizations/' + id + '/notifications/settings'],
+    ['POST', '/organizations/' + id + '/notifications/push/enable'], ['POST', '/organizations/' + id + '/notifications/push/disable'],
+    ['POST', '/organizations/' + id + '/notifications/push/check'],
+    ['POST', '/organizations/' + id + '/notifications/push/test'],
+    ['POST', '/organizations/' + id + '/notifications/push/disable-all'],
     ['GET', '/organizations/' + id + '/inbox'], ['GET', '/organizations/' + id + '/overview'], ['GET', '/organizations/' + id + '/billing'],
     ['GET', '/organizations/' + id + '/billing/invoices'],
     ['POST', '/organizations/' + id + '/billing/subscribe'], ['POST', '/organizations/' + id + '/billing/cancel'],
@@ -50,7 +60,12 @@ try {
     assert.equal((await response.json()).error.code, 'NOT_FOUND')
   }
 
-  for (const path of ['/', '/dashboard', '/tasks', '/tasks/' + id, '/discussion/' + id, '/board', '/calendar', '/execution', '/timeline', '/focus', '/workflows', '/workflows?studio=ai', '/profile', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/sso-callback']) {
+  const pushWorker = await fetch(origin + '/taskflow-push.js')
+  assert.equal(pushWorker.status, 200)
+  assert.match(pushWorker.headers.get('content-type') ?? '', /javascript/)
+  assert.match(await pushWorker.text(), /notificationclick/)
+
+  for (const path of ['/', '/organizations?inbox=1', '/dashboard', '/tasks', '/tasks/' + id, '/discussion/' + id, '/board', '/calendar', '/execution', '/timeline', '/focus', '/workflows', '/workflows?studio=ai', '/profile', '/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/sso-callback']) {
     const response = await fetch(origin + path, { headers: { Accept: 'text/html' } })
     assert.equal(response.status, 200, path)
     assert.match(response.headers.get('content-type') ?? '', /text\/html/)

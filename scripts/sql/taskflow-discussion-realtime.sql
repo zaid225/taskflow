@@ -35,6 +35,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
   PERFORM realtime.send('{}'::jsonb, 'changed', 'taskflow:ticket:' || NEW.ticket_id::text, true);
   RETURN NULL;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'Discussion refresh unavailable (%)', SQLSTATE;
+  RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION taskflow_discussion_private.notify_change() FROM PUBLIC, anon, authenticated, service_role;
 CREATE TRIGGER ticket_comment_changed AFTER INSERT OR UPDATE ON public.ticket_comments
@@ -48,6 +51,9 @@ BEGIN
   LOOP
     PERFORM realtime.send('{}'::jsonb, 'changed', 'taskflow:ticket:' || ticket::text, true);
   END LOOP;
+  RETURN NULL;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'Discussion refresh unavailable (%)', SQLSTATE;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION taskflow_discussion_private.notify_membership() FROM PUBLIC, anon, authenticated, service_role;

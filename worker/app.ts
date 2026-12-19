@@ -1,3 +1,7 @@
+import { bodyLimit } from 'hono/body-limit'
+import { recordCheck } from './repositories/billing-repository'
+import { reconcile } from './services/billing-events'
+import { githubRoutes } from './routes/github'
 import { organizationRoutes } from './routes/organizations'
 import { createDiscussionRoutes } from './routes/discussion'
 import { Hono, type MiddlewareHandler } from 'hono'
@@ -9,7 +13,7 @@ import { createSubtaskRepository } from './repositories/subtask-repository'
 import { createSubtaskService } from './services/subtask-service'
 import { createTaskRepository } from './repositories/task-repository'
 import { createPlanningRoutes } from './routes/planning'
-import { openAIPlanningProvider } from './services/planning-provider'
+import { openRouterPlanningProvider } from './services/planning-provider'
 import { createProfileRoutes } from './routes/profile'
 import { createTaskRoutes, type WithTasks, type WithSubtasks } from './routes/tasks'
 import { createTaskService } from './services/task-service'
@@ -17,12 +21,12 @@ import { createTaskService } from './services/task-service'
 export function createApp({
   authenticate = requireClerkSession,
   connect = openDatabase,
-  planningProvider = openAIPlanningProvider,
+  planningProvider = openRouterPlanningProvider,
   planningTimeoutMs,
 }: {
   authenticate?: MiddlewareHandler<ApiEnv>
   connect?: typeof openDatabase
-  planningProvider?: typeof openAIPlanningProvider
+  planningProvider?: typeof openRouterPlanningProvider
   planningTimeoutMs?: number
 } = {}) {
   const withTasks: WithTasks = async (env, userId, action) => {
@@ -68,6 +72,15 @@ export function createApp({
   })
   app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } }, 404))
 
+  app.post('/api/v1/webhooks/razorpay',bodyLimit({maxSize:256*1024}),async c=>{
+    await reconcile(c.env,new Uint8Array(await c.req.arrayBuffer()),c.req.header('x-razorpay-signature')??'',
+      async(mode,digest,sub)=>{
+        const {db,close}=connect(c.env)
+        try {await recordCheck(db,mode,digest,sub)} finally {await close()}
+      })
+    return c.body(null,204)
+  })
+  app.route('/api/v1',githubRoutes)
   app.get('/api/v1/health', (c) => c.json({ data: { status: 'ok' } }))
   app.use('/api/v1/workflows/ai/*', authenticate)
   app.route('/api/v1/workflows/ai', createPlanningRoutes(planningProvider, planningTimeoutMs))

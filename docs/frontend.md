@@ -34,3 +34,9 @@ The protected, lazy-loaded `/workflows` page adds a visual editor, graph validat
 ## V6 execution workspace
 
 The signed-in sidebar groups Workspace, Planning and Personal destinations. Execution Center, Timeline and My Focus share owned task data and the existing Task Inspector. Workflow Studio adds an execution overlay and a read-only presentation. [Execution Center](execution-center.md) describes the derived signals, local preferences and isolated test setup.
+
+## Route loading and performance
+
+The public launch demo and authenticated application have separate entry chunks. Sign-in and signup share the credentials screen. The signed-in workspace loads after the session check, and recovery, verification and callback screens load on demand.
+
+A headless Chrome comparison on the local release build used a 390 × 844 viewport and 4× CPU throttling. Sign-in loaded 594,515 decoded same-origin JavaScript bytes after the change, down from 803,652. The measured LCP values were 1,960 ms and 2,272 ms respectively. Both short captures had zero observed layout shift. These are single lab samples. Signed-in performance, INP and field percentiles require additional measurement.

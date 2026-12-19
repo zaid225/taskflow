@@ -10,18 +10,18 @@ Use an isolated development workspace for testing. The following settings belong
 | --- | --- |
 | `APP_ENV` | Must be `development` |
 | `AI_PLANNING_ENABLED` | Set to `true` when ready to permit local provider requests |
-| `OPENAI_API_KEY` | Server-side OpenAI API key |
-| `OPENAI_PLANNING_MODEL` | Model identifier supporting strict structured output in the Responses API |
+| `OPENROUTER_API_KEY` | Server-side OpenRouter API key |
+| `OPENROUTER_PLANNING_MODEL` | Model identifier supporting strict structured output via OpenRouter chat completions |
 
-Restart `npm run dev` and use the configured Clerk account on `http://localhost:8787`. Keep OpenAI credentials out of Vite variables and browser storage. The route also checks for a loopback hostname and the absence of a Hyperdrive binding. Existing Clerk origin and session checks still apply. Leave V4's `VITE_WORKFLOW_TASK_CREATION` flag off when testing planning.
+Restart `npm run dev` and use the configured Clerk account on `http://localhost:8787`. Keep OpenRouter credentials out of Vite variables and browser storage. The route also checks for a loopback hostname and the absence of a Hyperdrive binding. Existing Clerk origin and session checks still apply. Leave V4's `VITE_WORKFLOW_TASK_CREATION` flag off when testing planning.
 
-The status request reports provider availability without calling OpenAI. Each generation or refinement requires explicit consent for one potentially billable request and a separate action button. The client resets consent after sending. Cancellation stops the local request and signals the upstream fetch. An upstream service may already have started processing the request.
+The status request reports provider availability without calling OpenRouter. Each generation or refinement requires explicit consent for one potentially billable request and a separate action button. The client resets consent after sending. Cancellation stops the local request and signals the upstream fetch. An upstream service may already have started processing the request.
 
 ## Request and response
 
 Clerk protects `GET /api/v1/workflows/ai/status` and `POST /api/v1/workflows/ai/plan`. The [shared schemas](../shared/workflows/ai-planning.ts) define the API. The POST expects JSON containing the action, affirmative consent, bounded brief fields, a maximum task count of 1–16, and a limited snapshot for actions that refine a selection. The provider receives the brief plus up to eight selected steps and the links between those steps. Unselected step text, task data, owner IDs, session data and canvas notes are excluded from the provider payload.
 
-The Worker calls the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) with strict JSON Schema in `text.format`, `store: false`, no tools, a 4,000-output-token limit, and a 25-second timeout. Runtime Zod validation checks size, allowed fields, references and labels. The normalizer assigns trusted UUIDs for new steps and edges, and V4 graph validation checks the resulting graph before the Worker sends it to the client. Refusals, invalid output, and provider errors return sanitized messages.
+The Worker calls the [OpenRouter chat API](https://openrouter.ai/docs/guides/features/structured-outputs) with strict JSON Schema in `response_format`, required parameter support, training opt-out routing, no tools, a 4,000-output-token limit, and a 25-second timeout. Runtime Zod validation checks size, allowed fields, references and labels. The normalizer assigns trusted UUIDs for new steps and edges, and V4 graph validation checks the resulting graph before the Worker sends it to the client. Refusals, invalid output, and provider errors return sanitized messages.
 
 ## Review and history
 

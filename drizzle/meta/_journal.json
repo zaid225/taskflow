@@ -92,6 +92,83 @@
       "when": 1797190168532,
       "tag": "0012_issue_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797254476330,
+      "tag": "0013_issue_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797271846888,
+      "tag": "0014_workspace_teams",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797272102042,
+      "tag": "0015_project_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797272237378,
+      "tag": "0016_project_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797272404880,
+      "tag": "0017_issue_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797337793508,
+      "tag": "0018_team_spaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797340551728,
+      "tag": "0019_team_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797341339699,
+      "tag": "0020_issue_lanes",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797442763791,
+      "tag": "0021_project_schedules",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797445082616,
+      "tag": "0022_issue_intake",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797445448859,
+      "tag": "0023_workspace_events",
+      "breakpoints": true
     }
   ]
 }

@@ -20,6 +20,10 @@ export function organizationService(repo: ReturnType<typeof organizationReposito
   }
   return {
     authorize,
+    async audit(id:string,before:string){
+      await owner(id)
+      return repo.audit(id,before)
+    },
     async settings(id: string) {
       await authorize(id, false)
       return repo.settings(id)

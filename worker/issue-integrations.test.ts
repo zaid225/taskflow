@@ -20,3 +20,15 @@ it('rejects HTML, invalid PNG headers and large attachments',()=>{
     expect(()=>validateImage(data)).toThrow()
   }
 })
+
+it('uses only the configured GitHub host when paging and sanitizes rejected credentials',async()=>{
+  const env={GITHUB_REVIEW_PROJECT:'project',GITHUB_REVIEW_TOKEN:'fixture',GITHUB_REVIEW_REPOSITORY:'example/sample'}
+  const transport=vi.fn().mockResolvedValueOnce(Response.json([],{headers:{Link:'<https://example.invalid/>; rel="next"'}}))
+  vi.stubGlobal('fetch',transport)
+  expect((await readReviews(env,'project',undefined,2)).more).toBe(true)
+  expect(transport.mock.calls[0][0]).toBe('https://api.github.com/repos/example/sample/pulls?state=open&per_page=50&page=2')
+  for(const [status,code] of [[401,'REVIEW_TOKEN_INVALID'],[403,'REVIEW_ACCESS'],[404,'REVIEW_ACCESS'],[429,'REVIEW_LIMIT']] as const){
+    transport.mockResolvedValueOnce(new Response('private-provider-error',{status}))
+    await expect(readReviews(env,'project',2,3)).rejects.toMatchObject({code,message:expect.not.stringContaining('private-provider-error')})
+  }
+})
