@@ -48,6 +48,7 @@ if(['RAZORPAY_MODE','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_PLAN_ID'].
   check('RAZORPAY_KEY_ID',env.RAZORPAY_MODE==='test'?/^rzp_test_[a-zA-Z0-9]+$/:/^rzp_live_[a-zA-Z0-9]+$/)
   check('RAZORPAY_KEY_SECRET',/^\S+$/)
   check('RAZORPAY_PLAN_ID',/^plan_[a-zA-Z0-9]+$/)
+  if(env.WORKSPACE_EVENTS_ENABLED==='true'||env.RAZORPAY_WEBHOOK_SECRET)check('RAZORPAY_WEBHOOK_SECRET',/^\S+$/)
   if(env.RAZORPAY_MODE==='live'&&env.APP_ENV!=='production'){
     console.log('Live billing is disabled outside production. Use test credentials locally.')
     process.exitCode=1

@@ -1,4 +1,6 @@
-import type { IssuePageQuery } from '../../shared/schemas/project-work'
+import { contentSearchMaxPage, contentSearchPageSize, type ContentHits, type ContentSearchCategory, type ContentSearchInput } from '../../shared/schemas/workspace-tools'
+import type { ViewUpdate, WorkspaceViewsQuery } from '../../shared/schemas/project-view'
+import type { CommentReaction, IssuePageQuery } from '../../shared/schemas/project-work'
 import { scheduleRepository } from './schedules'
 import {storedStatus} from '../../shared/schemas/issue-workflow'
 import {issueSubscriptions as watches} from '../db/schema'
@@ -6,9 +8,9 @@ import { workflowSettings, defaultSettings, type DocumentInput, type WorkflowSet
 import type { WorkspaceSettings } from '../../shared/schemas/organizations'
 import {and,or,eq,inArray,sql,getTableColumns,desc,ne} from 'drizzle-orm'
 import type {TaskTransaction} from '../db/authenticated-transaction'
-import {recordInput,type ProjectRecord} from '../../shared/schemas/project-record'
-import {teamManagers,teamNumbers,issueProjects,teamSpaces,issueEvents as events,projectRecords as records,documentHistory as history,projectViews,workspaceTeams as teams,orgProjects, projectEditors, projectWork, projectRepos, ticketPlans, issueComments, inboxReceipts, workspaceDocuments as docs, workspaceRules} from '../db/schema'
-import type {BulkIssues,OrgProject,WorkItem,WorkChange,CommentInput} from '../../shared/schemas/project-work'
+import {recordInput,type ProjectRecord,type InitiativeDirectory,type InitiativeDirectoryQuery} from '../../shared/schemas/project-record'
+import {cycleScopeEvents,cycleCommitments,cycleClosures,teamManagers,teamNumbers,issueProjects,teamSpaces,issueEvents as events,projectRecords as records,documentHistory as history,projectViews,workspaceTeams as teams,orgProjects, projectEditors, projectWork, projectRepos, ticketPlans, issueComments, issueCommentReactions as reactions, inboxReceipts, workspaceDocuments as docs, workspaceRules} from '../db/schema'
+import type {BulkIssues,OrgProject,WorkItem,WorkChange,CommentInput,PlanningDateChange} from '../../shared/schemas/project-work'
 import type {TaskStatus} from '../../shared/schemas/tasks'
 
 export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=false,teamsEnabled=false,spacesEnabled=false,intakeEnabled=false) {
@@ -100,6 +102,30 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
     },
     records:async(project:string)=>(await tx.select().from(records).where(eq(records.projectId,project))
       .orderBy(desc(records.updatedAt),records.id)).map(row=>recordInput.parse({...row.content,id:row.id,revision:row.revision})),
+    workspaceInitiatives:({search,state,after,limit}:InitiativeDirectoryQuery)=>{
+      const [afterDate,afterId]=after?.split(':')??[]
+      const title=sql<string>`${records.content}->>'title'`
+      const status=sql<InitiativeDirectory['items'][number]['state']>`${records.content}->>'state'`
+      const date=sql<string|null>`${records.content}->>'date'`
+      const orderDate=sql<string>`coalesce(${date},'9999-12-31')`
+      const linked=(completed:boolean)=>sql<number>`(
+        select count(*)::int
+        from jsonb_array_elements_text(${records.content}->'tickets') as linked(id)
+        join ${projectWork} on ${projectWork.id}=linked.id::uuid
+        where ${projectWork.projectId}=${records.projectId} and ${projectWork.kind}='ticket'
+          ${completed?sql`and ${projectWork.status}='done'`:sql.empty()}
+      )`
+      return tx.select({
+        id:records.id,title,state:status,date,projectId:orgProjects.id,project:orgProjects.name,
+        linked:linked(false),completed:linked(true),
+      }).from(records).innerJoin(orgProjects,eq(orgProjects.id,records.projectId))
+        .where(and(scope,sql`${records.content}->>'kind'='Initiative'`,
+          state?eq(status,state):undefined,
+          search?or(sql`strpos(lower(${title}),lower(${search}))>0`,
+            sql`strpos(lower(${orgProjects.name}),lower(${search}))>0`):undefined,
+          afterId?sql`(${orderDate},${records.id}) > (${afterDate},${afterId}::uuid)`:undefined,
+        )).orderBy(orderDate,records.id).limit(limit+1)
+    },
     saveRecord:(projectId:string,{id,revision,...content}:ProjectRecord)=>revision===0
       ? tx.insert(records).values({id,projectId,revision:1,content}).onConflictDoNothing().returning({id:records.id})
       : tx.update(records).set({revision:revision+1,content,updatedAt:new Date()}).where(and(
@@ -109,8 +135,30 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
     history:(id:string)=>tx.select().from(history).where(eq(history.document,id)).orderBy(desc(history.revision)).limit(20),
     views:(project:string)=>tx.select({id:projectViews.id,name:projectViews.name,layout:projectViews.layout})
       .from(projectViews).where(eq(projectViews.projectId,project)).orderBy(projectViews.name),
+    workspaceViews:({search,after,limit}:WorkspaceViewsQuery)=>tx.select({
+      id:projectViews.id,name:projectViews.name,projectId:orgProjects.id,project:orgProjects.name,
+    }).from(projectViews).innerJoin(orgProjects,eq(orgProjects.id,projectViews.projectId))
+      .where(and(scope,
+        search?or(sql`strpos(lower(${orgProjects.name}),lower(${search})) > 0`,
+          sql`strpos(lower(${projectViews.name}),lower(${search})) > 0`):undefined,
+        after?sql`(${orgProjects.name},${orgProjects.id},${projectViews.name},${projectViews.id})
+          > (${after.project},${after.projectId}::uuid,${after.name},${after.id}::uuid)`:undefined,
+      )).orderBy(orgProjects.name,orgProjects.id,projectViews.name,projectViews.id).limit(limit+1),
+    // Name the published fields explicitly so publishing also works before revision migration 0025.
     publish:(projectId:string,input:Pick<typeof projectViews.$inferInsert,'name'|'layout'>)=>
-      tx.insert(projectViews).values({projectId,...input}).onConflictDoNothing().returning({id:projectViews.id}),
+      tx.execute<{id:string}>(sql`insert into ${projectViews} (project_id,name,layout)
+        values (${projectId},${input.name},${JSON.stringify(input.layout)}::jsonb) on conflict do nothing returning id`).then(result=>result.rows),
+    sharedView:async(project:string,id:string,editable:boolean)=>(await tx.select({
+      id:projectViews.id,name:projectViews.name,layout:projectViews.layout,...(editable?{revision:projectViews.revision}:{}),
+    }).from(projectViews).where(and(eq(projectViews.projectId,project),eq(projectViews.id,id))))[0],
+    viewRevision:async(project:string,id:string)=>(await tx.select({revision:projectViews.revision}).from(projectViews)
+      .where(and(eq(projectViews.projectId,project),eq(projectViews.id,id))))[0]?.revision,
+    viewNameTaken:async(project:string,id:string,name:string)=>!!(await tx.select({id:projectViews.id}).from(projectViews)
+      .where(and(eq(projectViews.projectId,project),ne(projectViews.id,id),sql`lower(${projectViews.name})=lower(${name})`)).limit(1)).length,
+    updateView:(project:string,id:string,{name,layout,revision}:ViewUpdate)=>tx.update(projectViews)
+      .set({name,layout,revision:sql`${projectViews.revision}+1`}).where(and(
+        eq(projectViews.projectId,project),eq(projectViews.id,id),eq(projectViews.revision,revision),
+      )).returning({id:projectViews.id,name:projectViews.name,layout:projectViews.layout,revision:projectViews.revision}),
     removeView:(project:string,id:string)=>tx.delete(projectViews)
       .where(and(eq(projectViews.projectId,project),eq(projectViews.id,id))).returning({id:projectViews.id}),
     teams:()=>tx.select().from(teams).where(teamScope).orderBy(teams.name),
@@ -126,25 +174,46 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
     subscribe:(actor:string,item:string,following:boolean)=>following
       ? tx.insert(watches).values({actor,item}).onConflictDoNothing()
       : tx.delete(watches).where(and(eq(watches.actor,actor),eq(watches.item,item))),
-    async search(text:string):Promise<import('../../shared/schemas/workspace-tools').ContentHits>{
+    async search({text,pagination}:ContentSearchInput):Promise<ContentHits>{
+      const offset=((pagination?.page??1)-1)*contentSearchPageSize
+      const more:ContentSearchCategory[]=[]
+      async function read<T>(category:ContentSearchCategory, query:()=>PromiseLike<T[]>) {
+        if(pagination && pagination.category!==category)return []
+        const rows=await query()
+        if(rows.length>contentSearchPageSize)more.push(category)
+        return rows.slice(0,contentSearchPageSize)
+      }
+      const limit=pagination?.page===contentSearchMaxPage ? contentSearchPageSize : contentSearchPageSize+1
       // Literal matching keeps %, _ and backslashes searchable without wildcard expansion.
-      const match=(column:typeof docs.body|typeof projectWork.description|typeof issueComments.body)=>
+      const match=(column:typeof docs.body|typeof projectWork.description|typeof issueComments.body|typeof docs.title|typeof projectWork.title|typeof orgProjects.name)=>
         sql<number>`strpos(lower(${column}), lower(${text}::text))`
       const excerpt=(column:Parameters<typeof match>[0])=>
         sql<string>`substr(${column}, greatest(1, ${match(column)} - 36), 180)`
       const work={id:projectWork.id,projectId:projectWork.projectId,title:projectWork.title}
-      const documents=await tx.select({id:docs.id,title:docs.title,excerpt:excerpt(docs.body)})
-        .from(docs).where(and(eq(docs.org,org),sql`${match(docs.body)} > 0`))
-        .orderBy(desc(docs.updatedAt),docs.id).limit(20)
-      const descriptions=await tx.select({...work,excerpt:excerpt(projectWork.description)})
+      const projects=await read('projects',()=>tx.select({id:orgProjects.id,title:orgProjects.name})
+        .from(orgProjects).where(and(scope,sql`${match(orgProjects.name)} > 0`))
+        .orderBy(orgProjects.name,orgProjects.id).limit(limit).offset(offset))
+      const issueKey=sql<string|null>`coalesce(${references.issueKey??sql`null::text`}, 'TF-' || ${references.issueNumber}::text)`
+      const workMatches=await read('work',()=>tx.select({...work,kind:projectWork.kind,issueKey})
         .from(projectWork).innerJoin(orgProjects,eq(projectWork.projectId,orgProjects.id))
-        .where(and(scope,sql`${match(projectWork.description)} > 0`)).orderBy(projectWork.title,projectWork.id).limit(20)
-      const comments=await tx.select({...work,commentId:issueComments.id,excerpt:excerpt(issueComments.body)})
+        .where(and(scope,or(
+          sql`${match(projectWork.title)} > 0`,
+          sql`lower(${projectWork.id}::text) = lower(${text})`,
+          sql`exists (select 1 from unnest(${projectWork.labels}) as label(value) where strpos(lower(label.value),lower(${text})) > 0)`,
+          /^[a-z]+-\d+$/i.test(text)?sql`lower(${issueKey}) = lower(${text})`:undefined,
+        ))).orderBy(projectWork.title,projectWork.id).limit(limit).offset(offset))
+      const documents=await read('documents',()=>tx.select({id:docs.id,title:docs.title,excerpt:excerpt(docs.body)})
+        .from(docs).where(and(eq(docs.org,org),or(sql`${match(docs.body)} > 0`,sql`${match(docs.title)} > 0`)))
+        .orderBy(desc(docs.updatedAt),docs.id).limit(limit).offset(offset))
+      const descriptions=await read('descriptions',()=>tx.select({...work,excerpt:excerpt(projectWork.description)})
+        .from(projectWork).innerJoin(orgProjects,eq(projectWork.projectId,orgProjects.id))
+        .where(and(scope,sql`${match(projectWork.description)} > 0`)).orderBy(projectWork.title,projectWork.id).limit(limit).offset(offset))
+      const comments=await read('comments',()=>tx.select({...work,commentId:issueComments.id,excerpt:excerpt(issueComments.body)})
         .from(issueComments).innerJoin(projectWork,eq(projectWork.id,issueComments.itemId))
         .innerJoin(orgProjects,eq(projectWork.projectId,orgProjects.id))
         .where(and(scope,sql`${match(issueComments.body)} > 0`))
-        .orderBy(desc(issueComments.createdAt),issueComments.id).limit(20)
-      return {documents,descriptions,comments}
+        .orderBy(desc(issueComments.createdAt),issueComments.id).limit(limit).offset(offset))
+      return {projects,work:workMatches,documents,descriptions,comments,more}
     },
     documents:()=>tx.select({id:docs.id,title:docs.title,revision:docs.revision,updatedAt:docs.updatedAt})
       .from(docs).where(eq(docs.org,org)).orderBy(desc(docs.updatedAt)),
@@ -180,6 +249,14 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
       .where(and(eq(projectWork.projectId,projectId),eq(projectWork.id,id))))[0],
     comments: (item:string) => tx.select().from(issueComments)
       .where(eq(issueComments.itemId,item)).orderBy(issueComments.createdAt,issueComments.id),
+    commentReactions:(item:string,actor:string)=>tx.select({
+      commentId:reactions.commentId,reaction:reactions.reaction,
+      count:sql<number>`count(*)::int`,selected:sql<boolean>`bool_or(${reactions.actor} = ${actor})`,
+    }).from(reactions).innerJoin(issueComments,eq(issueComments.id,reactions.commentId))
+      .where(eq(issueComments.itemId,item)).groupBy(reactions.commentId,reactions.reaction),
+    setReaction:(commentId:string,actor:string,input:CommentReaction)=>input.selected
+      ? tx.insert(reactions).values({commentId,actor,reaction:input.reaction}).onConflictDoNothing()
+      : tx.delete(reactions).where(and(eq(reactions.commentId,commentId),eq(reactions.actor,actor),eq(reactions.reaction,input.reaction))),
     comment: async (item:string, id:string) => (await tx.select().from(issueComments)
       .where(and(eq(issueComments.itemId,item),eq(issueComments.id,id))))[0],
     post: (itemId:string,author:string,input:CommentInput) => tx.execute(sql`
@@ -195,6 +272,45 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
       ? tx.insert(projectRepos).values({ projectId, repository }).onConflictDoUpdate({ target: projectRepos.projectId, set: { repository } })
       : tx.delete(projectRepos).where(eq(projectRepos.projectId, projectId)),
     plans: (id: string) => tx.select().from(ticketPlans).where(eq(ticketPlans.projectId, id)),
+    cycleTimeline:(project:string)=>tx.select({
+      id:cycleScopeEvents.id,ticket:cycleScopeEvents.ticket,title:cycleScopeEvents.title,
+      fromCycle:cycleScopeEvents.fromCycle,toCycle:cycleScopeEvents.toCycle,rollover:cycleScopeEvents.rollover,at:cycleScopeEvents.at,
+    }).from(cycleScopeEvents).where(eq(cycleScopeEvents.projectId,project))
+      .orderBy(desc(cycleScopeEvents.at),desc(cycleScopeEvents.id)).limit(50),
+    recordScopeChange:(project:string,tickets:string[],from:string|null,to:string|null,rollover:boolean)=>
+      tx.execute(sql`insert into ${cycleScopeEvents} (project_id,ticket,title,from_cycle,to_cycle,rollover)
+        select ${projectWork.projectId},${projectWork.id},${projectWork.title},${from}::uuid,${to}::uuid,${rollover}
+        from ${projectWork} where ${projectWork.projectId}=${project}
+          and ${projectWork.kind}='ticket' and ${inArray(projectWork.id,tickets)}`),
+    captureCycle:(project:string,cycle:string)=>tx.execute(sql`
+      insert into ${cycleCommitments} (cycle_id,project_id,tickets,points)
+      select ${cycle},${project},coalesce(jsonb_agg(w.id),'[]'::jsonb),coalesce(sum(w.points),0)::int
+      from public.project_ticket_plans p join public.organization_work_items w on w.id=p.ticket
+      where p.project_id=${project} and p.sprint=${cycle} and w.project_id=${project} and w.kind='ticket'
+      on conflict (cycle_id) do nothing`),
+    cycleCommitment:async(project:string,cycle:string)=>(await tx.select({tickets:cycleCommitments.tickets,points:cycleCommitments.points})
+      .from(cycleCommitments).where(and(eq(cycleCommitments.projectId,project),eq(cycleCommitments.cycleId,cycle))))[0],
+    activeCycleScopes:async(project:string)=>{
+      const result=await tx.execute<import('../../shared/schemas/project-work').CycleScope & {cycle:string}>(sql`
+        select c.cycle_id as cycle, jsonb_array_length(c.tickets) as committed, c.points as "committedPoints",
+          scope.added, jsonb_array_length(c.tickets)-scope.retained as removed
+        from ${cycleCommitments} c
+        join public.organization_work_items cycle on cycle.id=c.cycle_id and cycle.project_id=c.project_id
+        cross join lateral (
+          select (count(*) filter (where not jsonb_exists(c.tickets,p.ticket::text)))::int as added,
+                 (count(*) filter (where jsonb_exists(c.tickets,p.ticket::text)))::int as retained
+          from public.project_ticket_plans p join public.organization_work_items w on w.id=p.ticket
+          where p.project_id=c.project_id and p.sprint=c.cycle_id and w.project_id=c.project_id and w.kind='ticket'
+        ) scope
+        where c.project_id=${project} and cycle.kind='sprint' and cycle.status='in_progress'`)
+      return Object.fromEntries(result.rows.map(({cycle,...scope})=>[cycle,scope]))
+    },
+    cycleHistory:(project:string)=>tx.select().from(cycleClosures).where(eq(cycleClosures.projectId,project))
+      .orderBy(desc(cycleClosures.closedAt),desc(cycleClosures.id)).limit(25)
+      .then(rows=>rows.map(({id,source,target,closedAt,summary})=>({id,source,target,closedAt,...summary}))),
+    recordCycle:({projectId,source,target,summary}:Pick<typeof cycleClosures.$inferInsert,'projectId'|'source'|'target'|'summary'>)=>
+      tx.execute(sql`insert into ${cycleClosures} (project_id,source,target,summary)
+        values (${projectId},${source},${target},${JSON.stringify(summary)}::jsonb)`),
     rollover: (id:string, source:string, target:string, tickets:string[]) =>
       tx.update(ticketPlans).set({sprint:target}).where(and(
         eq(ticketPlans.projectId,id),eq(ticketPlans.sprint,source),inArray(ticketPlans.ticket,tickets),
@@ -275,6 +391,11 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
           or(...items.map(row=>and(eq(projectWork.id,row.id),eq(projectWork.revision,row.revision))))))
         .returning({id:projectWork.id})
     },
+    reschedule:(projectId:string,item:string,{revision,startDate,dueDate}:PlanningDateChange)=>tx.update(projectWork)
+      .set({startDate,dueDate,revision:sql`${projectWork.revision}+1`})
+      .where(and(eq(projectWork.projectId,projectId),eq(projectWork.id,item),
+        inArray(projectWork.kind,['sprint','epic']),eq(projectWork.revision,revision)))
+      .returning({id:projectWork.id}),
     updateItem: (id: string, item: string, change: WorkChange) => {
       const { revision,status,lane, ...rest } = change
       const mapped=storedStatus(status)

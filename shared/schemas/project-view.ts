@@ -21,4 +21,25 @@ export const sharedView = z.strictObject({version:z.literal(1),filters,swimlane:
 export type SharedView = z.infer<typeof sharedView>
 
 export const viewInput=z.strictObject({name:z.string().trim().min(1).max(40),layout:sharedView})
-export type ProjectView=z.infer<typeof viewInput> & {id:string}
+export const viewUpdate=viewInput.extend({revision:z.int().min(1).max(2147483646)})
+export type ViewUpdate=z.infer<typeof viewUpdate>
+export type ProjectView=z.infer<typeof viewInput> & {id:string;revision?:number}
+
+export type WorkspaceViews = {
+  items:{id:string;name:string;projectId:string;project:string}[]
+  next:WorkspaceViewCursor|null
+}
+
+const viewCursor=z.strictObject({
+  project:z.string().max(100).refine(value=>!value.includes('\0')), projectId:z.uuid(), name:z.string().max(40).refine(value=>!value.includes('\0')), id:z.uuid(),
+})
+export type WorkspaceViewCursor=z.infer<typeof viewCursor>
+export const workspaceViewsQuery=z.strictObject({
+  search:z.string().trim().max(120).refine(value=>!value.includes('\0')).default(''),
+  limit:z.coerce.number().int().min(1).max(50).default(25),
+  after:z.string().max(500).transform((raw,ctx)=>{
+    try{return JSON.parse(raw) as unknown}
+    catch{ctx.addIssue({code:'custom',message:'Invalid view cursor.'});return z.NEVER}
+  }).pipe(viewCursor).optional(),
+})
+export type WorkspaceViewsQuery=z.infer<typeof workspaceViewsQuery>

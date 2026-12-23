@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
 import { taskPriorities, taskStatuses } from '../../shared/schemas/tasks'
 
 export const taskStatus = pgEnum('task_status', taskStatuses)
@@ -196,6 +196,15 @@ export const issueComments = pgTable('project_issue_comments', {
   check('issue_comment_body',sql`length(trim(${t.body})) > 0 AND ${t.id} <> ${t.parent}`),
 ]).enableRLS()
 
+export const issueCommentReactions = pgTable('issue_comment_reactions', {
+  commentId: uuid('comment_id').notNull().references(()=>issueComments.id,{onDelete:'cascade'}),
+  actor: varchar('actor',{length:255}).notNull(),
+  reaction: varchar('reaction',{length:12}).notNull(),
+}, t=>[
+  primaryKey({columns:[t.commentId,t.actor,t.reaction]}),
+  check('issue_comment_reaction_type',sql`${t.reaction} IN ('like', 'celebrate', 'eyes')`),
+]).enableRLS()
+
 export const organizationBilling = pgTable('organization_billing', {
   orgId: uuid('org_id').notNull().references(()=>organizations.id),
   mode: varchar('mode',{length:4}).notNull(),
@@ -283,7 +292,38 @@ export const issueReferences = pgTable('issue_references', {
   creator: varchar('creator',{length:255}),
 },t=>[uniqueIndex('org_issue_number').on(t.orgId,t.number)]).enableRLS()
 
+export const cycleScopeEvents = pgTable('cycle_scope_events',{
+  id:uuid('id').defaultRandom().primaryKey(),
+  projectId:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  ticket:uuid('ticket').notNull(),
+  title:varchar('title',{length:160}).notNull(),
+  fromCycle:uuid('from_cycle'),
+  toCycle:uuid('to_cycle'),
+  rollover:boolean('rollover').notNull(),
+  at:timestamp('at',{withTimezone:true,mode:'string'}).defaultNow().notNull(),
+},t=>[
+  index('cycle_scope_events_project_time').on(t.projectId,t.at,t.id),
+  check('cycle_scope_must_change',sql`${t.fromCycle} is distinct from ${t.toCycle}`),
+]).enableRLS()
+
+export const cycleCommitments = pgTable('cycle_commitments',{
+  cycleId:uuid('cycle_id').primaryKey().references(()=>projectWork.id,{onDelete:'cascade'}),
+  projectId:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  tickets:jsonb('tickets').$type<string[]>().notNull(),
+  points:integer('points').notNull(),
+},t=>[index('cycle_commitments_project').on(t.projectId)]).enableRLS()
+
+export const cycleClosures = pgTable('cycle_closures',{
+  id:uuid('id').defaultRandom().primaryKey(),
+  projectId:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  source:uuid('source').notNull(),
+  target:uuid('target').notNull(),
+  closedAt:timestamp('closed_at',{withTimezone:true,mode:'string'}).defaultNow().notNull(),
+  summary:jsonb('summary').$type<Omit<import('../../shared/schemas/project-work').CycleClosure,'id'|'source'|'target'|'closedAt'>>().notNull(),
+},t=>[index('cycle_closures_project_time').on(t.projectId,t.closedAt,t.id)]).enableRLS()
+
 export const projectViews = pgTable('project_views',{
+  revision:integer('revision').default(1).notNull(),
   id:uuid('id').defaultRandom().primaryKey(),
   projectId:uuid('project_id').notNull().references(()=>orgProjects.id,{onDelete:'cascade'}),
   name:varchar('name',{length:40}).notNull(),

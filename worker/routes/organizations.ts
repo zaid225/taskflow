@@ -3,8 +3,8 @@ import { projectRpc, supportsProtocol } from '../services/project-mcp'
 import { scheduleInput } from '../../shared/schemas/schedules'
 import { schedulesEnabled,validStart } from '../services/schedules'
 import { projectGithub } from './github'
-import {recordInput} from '../../shared/schemas/project-record'
-import {viewInput} from '../../shared/schemas/project-view'
+import {initiativeDirectoryQuery,recordInput} from '../../shared/schemas/project-record'
+import {viewInput,viewUpdate,workspaceViewsQuery} from '../../shared/schemas/project-view'
 import { notificationRoutes } from './notifications'
 import { z } from 'zod'
 import { imageLimit,imageStorage } from '../services/issue-assets'
@@ -17,7 +17,7 @@ import { manageBilling } from '../services/billing'
 import { billingRepository } from '../repositories/billing-repository'
 import { workspaceLogo, validateLogo } from '../services/workspace-logo'
 import { teamAction, workspaceSettings, logoBytes } from '../../shared/schemas/organizations'
-import { issuePageQuery, duplicateIssue, bulkIssues, commentInput, workChange, rollover, assignment, connectRepo, importIssue, newProject,createWork,statusChange,projectAccess } from '../../shared/schemas/project-work'
+import { commentReaction, planningDateChange, issuePageQuery, duplicateIssue, bulkIssues, commentInput, workChange, rollover, assignment, connectRepo, importIssue, newProject,createWork,statusChange,projectAccess } from '../../shared/schemas/project-work'
 import { orgProjectService } from '../services/org-project-service'
 import { orgProjectRepository } from '../repositories/org-project-repository'
 import { Hono, type Context } from 'hono'
@@ -82,7 +82,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
     const org = id(c)
     const actor = c.get('userId')
     const {db,close} = connect(c.env)
-    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org,c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.WORKSPACE_TEAMS_ENABLED==='true',c.env.TEAM_SPACES_ENABLED==='true'&&c.env.WORKSPACE_TEAMS_ENABLED==='true'&&c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.ISSUE_INTAKE_ENABLED==='true' && c.env.ISSUE_WORKFLOW_ENABLED==='true'), organizationRepository(tx,actor),actor,org))) }
+    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org,c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.WORKSPACE_TEAMS_ENABLED==='true',c.env.TEAM_SPACES_ENABLED==='true'&&c.env.WORKSPACE_TEAMS_ENABLED==='true'&&c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.ISSUE_INTAKE_ENABLED==='true' && c.env.ISSUE_WORKFLOW_ENABLED==='true'), organizationRepository(tx,actor),actor,org,c.env.CYCLE_HISTORY_ENABLED==='true',c.env.CYCLE_COMMITMENTS_ENABLED==='true',c.env.CYCLE_SCOPE_TIMELINE_ENABLED==='true'))) }
     finally { await close() }
   }
   const pid = (c:Context<ApiEnv>)=>parse(orgIdSchema,c.req.param('project'))
@@ -142,8 +142,9 @@ export function organizationRoutes(connect: typeof openDatabase) {
     })
   }
   app.post('/:org/search',async c=>{
-    const {text}=parse(contentSearch,await readJson(c))
-    return c.json({data:await projects(c,s=>s.search(text))})
+    const input=parse(contentSearch,await readJson(c))
+    c.header('Cache-Control','private, no-store')
+    return c.json({data:await projects(c,s=>s.search(input))})
   })
   app.get('/:org/documents',async c=>c.json({data:await projects(c,s=>s.documents())}))
   app.get('/:org/documents/:doc/history',async c=>{
@@ -183,6 +184,11 @@ export function organizationRoutes(connect: typeof openDatabase) {
     return c.body(null,204)
   })
   app.get('/:org/inbox',async c=>c.json({data:await projects(c,s=>s.inbox())}))
+  app.get('/:org/initiatives',async c=>{
+    const input=parse(initiativeDirectoryQuery,c.req.query())
+    c.header('Cache-Control','private, no-store')
+    return c.json({data:await projects(c,s=>s.workspaceInitiatives(input))})
+  })
   app.get('/:org/overview',async c=>c.json({data:await projects(c,s=>s.overview())}))
   app.get(base,async c=>c.json({data:await projects(c,s=>s.list())}))
   app.post(base,async c=>{
@@ -220,7 +226,7 @@ export function organizationRoutes(connect: typeof openDatabase) {
     await projects(c,s=>s.stopSchedule(pid(c),key))
     return c.body(null,204)
   })
-  app.get(path,async c=>c.json({data:{...await projects(c,s=>s.details(pid(c))),schedules:schedulesEnabled(c.env),githubSlug:c.env.GITHUB_APP_SLUG?.match(/^[a-z0-9-]+$/)?.[0],images:c.env.ISSUE_IMAGES_ENABLED==='true',reviews:c.env.GITHUB_REVIEW_PROJECT===pid(c)&&!!c.env.GITHUB_REVIEW_TOKEN}}))
+  app.get(path,async c=>c.json({data:{...await projects(c,s=>s.details(pid(c))),editViews:c.env.SHARED_VIEW_EDITING_ENABLED==='true',schedules:schedulesEnabled(c.env),githubSlug:c.env.GITHUB_APP_SLUG?.match(/^[a-z0-9-]+$/)?.[0],images:c.env.ISSUE_IMAGES_ENABLED==='true',reviews:c.env.GITHUB_REVIEW_PROJECT===pid(c)&&!!c.env.GITHUB_REVIEW_TOKEN}}))
   app.get(path + '/planning', async c => c.json({ data: await projects(c, s => s.planning(pid(c))) }))
   app.get(path+'/activity',async c=>c.json({data:await projects(c,s=>s.activity(pid(c)))}))
   app.get(path+'/records',async c=>c.json({data:await projects(c,s=>s.records(pid(c)))}))
@@ -229,10 +235,24 @@ export function organizationRoutes(connect: typeof openDatabase) {
     await projects(c,s=>s.saveRecord(pid(c),input))
     return c.body(null,204)
   })
+  app.get('/:org/views',async c=>{
+    const filters=parse(workspaceViewsQuery,c.req.query())
+    return c.json({data:await projects(c,s=>s.workspaceViews(filters))})
+  })
+  app.get(path+'/views/:view',async c=>{
+    const view=parse(orgIdSchema,c.req.param('view'))
+    return c.json({data:await projects(c,s=>s.sharedView(pid(c),view,c.env.SHARED_VIEW_EDITING_ENABLED==='true'))})
+  })
   app.post(path+'/views',async c=>{
     const input=parse(viewInput,await readJson(c))
     await projects(c,s=>s.publish(pid(c),input))
     return c.body(null,204)
+  })
+  app.patch(path+'/views/:view',async c=>{
+    if(c.env.SHARED_VIEW_EDITING_ENABLED!=='true')throw new RequestError(404,'NOT_FOUND','Shared view editing unavailable.')
+    const view=parse(orgIdSchema,c.req.param('view'))
+    const input=parse(viewUpdate,await readJson(c))
+    return c.json({data:await projects(c,s=>s.updateView(pid(c),view,input))})
   })
   app.delete(path+'/views/:view',async c=>{
     const view=parse(orgIdSchema,c.req.param('view'))
@@ -319,12 +339,25 @@ export function organizationRoutes(connect: typeof openDatabase) {
   const thread = path+'/items/:item/comments'
   app.get(thread,async c=>{
     const item = parse(orgIdSchema,c.req.param('item'))
-    return c.json({data:await projects(c,s=>s.comments(pid(c),item))})
+    return c.json({data:await projects(c,s=>s.comments(pid(c),item,c.env.ISSUE_REACTIONS_ENABLED==='true'))})
+  })
+  app.put(thread+'/:comment/reaction',async c=>{
+    if(c.env.ISSUE_REACTIONS_ENABLED!=='true')throw new RequestError(404,'NOT_FOUND','Reactions unavailable.')
+    const item=parse(orgIdSchema,c.req.param('item'))
+    const comment=parse(orgIdSchema,c.req.param('comment'))
+    const input=parse(commentReaction,await readJson(c))
+    await projects(c,s=>s.react(pid(c),item,comment,input))
+    return c.body(null,204)
   })
   app.post(thread,async c=>{
     const item = parse(orgIdSchema,c.req.param('item'))
     const input = parse(commentInput,await readJson(c))
     await projects(c,s=>s.post(pid(c),item,input))
+    return c.body(null,204)
+  })
+  app.patch(path+'/items/:item/dates',async c=>{
+    const change=parse(planningDateChange,await readJson(c))
+    await projects(c,s=>s.reschedule(pid(c),parse(orgIdSchema,c.req.param('item')),change))
     return c.body(null,204)
   })
   app.patch(path+'/items/:item',async c=>{

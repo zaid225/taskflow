@@ -7,7 +7,7 @@ DATABASE_URL=postgresql://taskflow_runtime:REPLACE_ME@localhost:5432/taskflow?ss
 # Optional local AI planning. Keep real values out of this example file.
 AI_PLANNING_ENABLED=false
 OPENROUTER_API_KEY=
-OPENROUTER_PLANNING_MODEL=
+OPENROUTER_PLANNING_MODEL=google/gemini-2.5-flash-lite
 
 COLLABORATION_ENABLED=false
 
@@ -30,10 +30,12 @@ SUPABASE_STORAGE_SECRET_KEY=
 ISSUE_WORKFLOW_ENABLED=false
 # Only after migrations 0014 through 0017
 WORKSPACE_TEAMS_ENABLED=false
+SHARED_VIEW_EDITING_ENABLED=false
 # Requires both flags above and migrations through 0020
 TEAM_SPACES_ENABLED=false
 # Requires private taskflow-issue-images bucket and Worker S3 credentials.
 ISSUE_IMAGES_ENABLED=false
+ISSUE_REACTIONS_ENABLED=false
 # Project UUID and fixed GitHub owner/repo. Use read-only pull request access.
 GITHUB_REVIEW_PROJECT=
 GITHUB_REVIEW_REPOSITORY=
@@ -56,6 +58,9 @@ GITHUB_WEBHOOK_SECRET=
 
 # Requires migration 0021 and team spaces
 PROJECT_SCHEDULES_ENABLED=false
+CYCLE_HISTORY_ENABLED=false
+CYCLE_COMMITMENTS_ENABLED=false
+CYCLE_SCOPE_TIMELINE_ENABLED=false
 # Requires migration 0022 and advanced issue workflows
 ISSUE_INTAKE_ENABLED=false
 

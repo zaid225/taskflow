@@ -9,9 +9,9 @@ import type { WorkItem } from '../../../shared/schemas/project-work'
 import { reference } from './issue-tools'
 import { useOrganizationApi } from './use-workspaces'
 
-type Props={owner:boolean;roster:Map<string,string>;path:string;scope:string[];items:WorkItem[];open:(item:WorkItem)=>void}
+type Props={initialKind?:'Initiative'|'Release';owner:boolean;roster:Map<string,string>;path:string;scope:string[];items:WorkItem[];open:(item:WorkItem)=>void}
 const categories=['Initiative','Release','Request','Milestone','Health'] as const
-export function ProjectRecords({owner,roster,path,scope,items,open}:Props){
+export function ProjectRecords({initialKind='Release',owner,roster,path,scope,items,open}:Props){
   const api=useOrganizationApi()
   const cache=useQueryClient()
   const endpoint=path+'/records'
@@ -19,14 +19,14 @@ export function ProjectRecords({owner,roster,path,scope,items,open}:Props){
   const query=useQuery({queryKey,queryFn:()=>api<ProjectRecord[]>(endpoint),gcTime:0,retry:false})
   const [activity,toggle]=useState(false)
   const feed=useQuery({queryKey:[...scope,path,'activity'],queryFn:()=>api<ProjectActivity>(path+'/activity'),enabled:activity,retry:false,gcTime:0,refetchInterval:30000})
-  const [kind,change]=useState<ProjectRecord['kind']>('Release')
+  const [kind,change]=useState<ProjectRecord['kind']>(initialKind)
   const [draft,edit]=useState<ProjectRecord>()
   const save=useMutation({
     mutationFn:(input:ProjectRecord)=>api<void>(endpoint,'PUT',input),
     onSuccess:async(_,record)=>{
       edit(undefined)
       toast.success(record.kind==='Leadership'?'Project lead updated':record.kind+' saved')
-      await cache.invalidateQueries({queryKey})
+      await cache.invalidateQueries({queryKey:record.kind==='Initiative'?scope:queryKey})
     },
   })
   const tickets=items.filter(i=>i.kind==='ticket')

@@ -16,3 +16,11 @@ it('keeps overlapping edits, unrelated versions and oversized merges manual',()=
   expect(mergeDocument(base,draft,{...latest,revision:1})).toBeUndefined()
   expect(mergeDocument(base,{...draft,body:'x'.repeat(7990)+'\nTwo\nThree'},{...latest,body:'One\nTwo\n'+'y'.repeat(40)})).toBeUndefined()
 })
+
+it('merges independent same-line edits and leaves simultaneous inserts at the same position unresolved',()=>{
+  const original={...base,body:'🗓 Monday and Friday.'}
+  expect(mergeDocument(original,{...original,body:'📅 Tuesday and Friday.'},
+    {...original,revision:2,body:'🗓 Monday and Saturday.'})?.body).toBe('📅 Tuesday and Saturday.')
+  expect(mergeDocument(original,{...original,body:'🗓 Early Monday and Friday.'},
+    {...original,revision:2,body:'🗓 Late Monday and Friday.'})).toBeUndefined()
+})

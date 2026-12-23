@@ -82,3 +82,15 @@ Install [personal discussion authorization](../scripts/sql/taskflow-discussion-r
 To test delivery, run an updated frontend in two signed-in browser profiles with a shared test workspace. Open the same issue, change its priority in one profile and check the second profile for a private broadcast followed by an authenticated API request. Repeat with a document edit and a personal shared ticket comment. Verify an unrelated account cannot join either topic. Test revoking access and reconnecting. Use isolated test records and distinguish broadcast delivery from periodic polling.
 
 The approved upgrade through 0023 installed 36 workspace refresh triggers across 12 tables. Team visibility updates include prior preview recipients for one refresh. Counter-only changes skip the duplicate team signal. Test guest removal and workspace-visible to private transitions with separate sessions.
+
+## Document editor presence
+
+Co-edit mode can show how many other editing sessions are connected to a saved document. Each tab uses a random presence key. When the editor is focused on a clean, saved revision, it can publish the revision and cursor line after a 750 ms pause. The UI shows matching line numbers only for collaborators on that same revision. Unsaved edits and blur clear the position. Document text and names stay out of presence. The document API remains responsible for saving and retrieving authorized revisions.
+
+On a staging Supabase project with workspace Realtime installed, disable public channel access and review and apply `scripts/sql/taskflow-document-presence.sql`. Then set `VITE_DOCUMENT_PRESENCE_ENABLED=true` in the Vite build using the existing Supabase URL and publishable key. Test join, leave and workspace revocation in two separate Clerk sessions before enabling the flag on the hosted build. A room is rejoined every 60 seconds so the service rechecks membership. API refresh failures also close the room in the editor. An already-connected client may retain presence access until its channel authorization is renewed.
+
+Presence adds one temporary room per active co-editing tab. No room is opened for view-only readers or unsaved documents. Failed connections leave document saving available. Check peak room counts and reconnect rates before wider rollout.
+
+### Browser reconnect fallback
+
+When the browser reports it is online again, TaskFlow coalesces the signal for 250 ms and invalidates the signed-in account's matching workspace queries. Active reads refetch through the Worker, including when the private socket is disabled or still reconnecting. An API request already in progress can finish. Inactive queries are marked stale for their next use. Billing, provider lookups, other accounts and other workspace records are excluded. This recovery reads the latest authorized state. It has no durable offline write queue or replay cursor.

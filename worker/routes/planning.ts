@@ -55,9 +55,10 @@ export function createPlanningRoutes(provider: PlanningProvider, timeoutMs = 25_
   const routes = new Hono<ApiEnv>()
 
   return routes
-    .get('/status', c => c.json({ data: {
-      available: enabled(c.env, new URL(c.req.url)) && Boolean(configured(c.env)),
-    } }))
+    .get('/status', c => {
+      const config=enabled(c.env,new URL(c.req.url))?configured(c.env):undefined
+      return c.json({data:config?{available:true,model:config.model}:{available:false}})
+    })
     .post('/plan', bodyLimit({
       maxSize: 96 * 1024,
       onError: () => { throw new RequestError(413, 'AI_INPUT_TOO_LARGE', 'The planning request is too large.') },

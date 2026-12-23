@@ -195,7 +195,7 @@ export function IssueEditor({targets,full,expand,images,items,advanced,following
           </div>
         </fieldset>
       </form>
-      <IssueThread roster={roster} path={path+'/items/'+initial.id+'/comments'} onDirty={setComposing}/>
+      <IssueThread roster={roster} path={path+'/items/'+initial.id+'/comments'} onDirty={setComposing} imagesPath={images?path+'/items/'+initial.id+'/images':undefined} onUploading={setUploading}/>
     </SheetContent>
   </Sheet>
 }

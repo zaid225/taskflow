@@ -127,3 +127,27 @@ it('coalesces project and document events without refreshing another member, wor
   })
   for (const key of isolated) expect(cache.getQueryState(key)?.isInvalidated).toBe(false)
 })
+
+it('reconciles the current workspace on browser reconnect without a realtime channel',async()=>{
+  const {org,cache,inbox,unmount}=mount(false)
+  await screen.findByText('Polling 1')
+  const current = ['workspace-content','member',org,'api']
+  const other = ['workspace-content','member',org+'-other','api']
+  const otherActor = ['project-work','other',org]
+  const billing = ['billing','member',org]
+  for(const key of [current,other,otherActor,billing]) cache.setQueryData(key, [])
+  act(()=>{
+    window.dispatchEvent(new Event('online'))
+    window.dispatchEvent(new Event('online'))
+  })
+  await waitFor(()=>{
+    expect(cache.getQueryState(current)?.isInvalidated).toBe(true)
+    expect(inbox).toHaveBeenCalledTimes(2)
+  })
+  for(const key of [other,otherActor,billing]) expect(cache.getQueryState(key)?.isInvalidated).toBe(false)
+  expect(socket.channel).not.toHaveBeenCalled()
+  act(()=>window.dispatchEvent(new Event('online')))
+  unmount()
+  await new Promise(resolve=>setTimeout(resolve,300))
+  expect(inbox).toHaveBeenCalledTimes(2)
+})

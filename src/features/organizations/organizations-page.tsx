@@ -2,7 +2,7 @@ import { WorkspaceTeams } from './workspace-teams'
 import { Documents } from './documents'
 import { TeamPreview } from './team-spaces'
 import { WorkspaceRules } from './workspace-rules'
-import { UserRound } from 'lucide-react'
+import { Box, ChevronDown, FileText, ListTodo, Search, Settings, UserRound } from 'lucide-react'
 import { WorkspaceOverview } from './workspace-overview'
 import { AnnualPlan } from './annual-plan'
 import { SettingsPanel, WorkspaceLogo } from './workspace-settings'
@@ -46,11 +46,19 @@ function Workspace({ id }: { id?: string }) {
   const dir = useQuery({ queryKey: [...scope, id], queryFn: () => api<Directory>('/' + id), enabled: !!id, retry: false, staleTime: 0, gcTime: 0, refetchInterval: 15000 })
   const action = useMutation({ mutationFn: (work: () => Promise<void>) => work(), onSettled: () => cache.invalidateQueries({ queryKey: scope }) })
   const data = dir.isSuccess ? dir.data : undefined
+  const documentWorkspace = data?.id ?? (dir.isRefetchError && dir.error instanceof TypeError ? dir.data?.id : undefined)
   useEffect(() => {
     if (!data || !userId) return
     try { sessionStorage.setItem('taskflow:workspace:v1:' + userId, data.id) }
     catch { /* Storage is optional. */ }
   }, [data, userId])
+  const focusTarget=people?params.get('focus'):null
+  const ready=!!data
+  useEffect(()=>{
+    if(!ready)return
+    if(focusTarget==='teams')document.getElementById('workspace-people-heading')?.focus()
+    if(focusTarget==='invite')document.getElementById('workspace-invite-email')?.focus()
+  },[focusTarget,ready])
   if (!id && params.get('inbox')==='1') {
     if (list.isPending) return <p role="status">Opening your inbox…</p>
     if (list.isError) return <Button onClick={()=>void list.refetch()}>Retry loading inboxes</Button>
@@ -63,27 +71,45 @@ function Workspace({ id }: { id?: string }) {
       <Button variant="outline" asChild><Link to="/organizations">Manage workspaces</Link></Button>
     </section>
   }
-  const managing=!!data&&(settings||rules||billing||people)
+  const managing=settings||rules||billing||people
+  const searching=overview&&params.get('tab')==='Search'
+  const base='/organizations/'+id
+  const projectTarget=base+(params.has('project')?'?'+new URLSearchParams({project:params.get('project')!}):'')
   const owner = !!data && data.ownerId === userId
-  return <section className={managing?'grid min-w-0 items-start gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]':'min-w-0 space-y-4'}>
-    <header className="flex flex-wrap items-center justify-between gap-3">
+  return <section className="min-w-0 space-y-4">
+    <header className="space-y-3 border-b pb-3">
       <div className="min-w-0">
-        <Link to="/organizations" className="text-xs text-muted-foreground hover:underline">{id ? 'Organizations /' : 'Workspace settings'}</Link>
-        <h1 className="flex items-center gap-3 break-words text-2xl font-semibold tracking-tight">{data && <WorkspaceLogo name={data.name} path={'/'+data.id}/>}{data?.name ?? 'Organizations'}</h1>
+        {id && <Link to="/organizations" className="control-focus text-sm text-muted-foreground hover:underline">All workspaces</Link>}
+        <h1 className="flex items-center gap-3 wrap-anywhere text-2xl font-semibold tracking-tight">{data && <WorkspaceLogo name={data.name} path={'/'+data.id}/>}{data?.name ?? 'Workspaces'}</h1>
+        {!id && <p className="mt-1 text-sm text-muted-foreground">Open a workspace, create one for your team, or join with an invitation.</p>}
       </div>
-      {data && <nav aria-label="Organization sections" className={(managing?'lg:flex-col lg:w-full lg:[&_a]:justify-start lg:border-r lg:pr-4':'workspace-tabs')+' flex max-w-full gap-1 overflow-x-auto pb-1'}>
-        <Button asChild variant={people || settings || overview || billing || docs || rules ? 'ghost' : 'outline'} size="sm"><Link to={'/organizations/'+id+(params.has('project')?'?project='+params.get('project'):'')}>Projects</Link></Button>
-        <Button asChild variant={overview?'outline':'ghost'} size="sm"><Link to="?view=work">My work</Link></Button>
-        <Button asChild variant={people ? 'outline' : 'ghost'} size="sm"><Link to={{search:'?'+new URLSearchParams({...Object.fromEntries(params),view:'people'})}}>People ({data.people.length+1})</Link></Button>
-        <Button asChild variant={settings ? 'outline' : 'ghost'} size="sm"><Link to={{search:'?'+new URLSearchParams({...Object.fromEntries(params),view:'settings'})}}>Organization settings</Link></Button>
-        <Button asChild variant={docs?'outline':'ghost'} size="sm"><Link to="?view=documents">Documents</Link></Button>
-        {owner && <Button asChild variant={rules?'outline':'ghost'} size="sm"><Link to="?view=rules">Workflow rules</Link></Button>}
-        {owner && <Button asChild variant={billing?'outline':'ghost'} size="sm"><Link to="?view=billing">Billing</Link></Button>}
-      </nav>}
+      {data && <div className="flex flex-wrap items-start justify-between gap-2">
+        <nav aria-label="Workspace work" className="flex flex-wrap items-center gap-1">
+          {[
+            {name:'Projects',to:projectTarget,icon:Box,current:!managing&&!overview&&!docs},
+            {name:'My work',to:base+'?view=work',icon:ListTodo,current:overview&&!searching},
+            {name:'Documents',to:base+'?view=documents',icon:FileText,current:docs},
+            {name:'Search',to:base+'?view=work&tab=Search',icon:Search,current:searching},
+          ].map(({name,to,icon:Icon,current})=><Button key={name} asChild size="sm" variant={current?'secondary':'ghost'}>
+            <Link to={to} aria-current={current?'page':undefined}><Icon/>{name}</Link>
+          </Button>)}
+        </nav>
+        <details className="w-full rounded-md border sm:w-auto" key={String(managing)} open={managing||undefined}>
+          <summary className="control-focus flex cursor-pointer list-none items-center gap-2 rounded-md px-3 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+            <Settings className="size-4" aria-hidden="true"/>Workspace settings<ChevronDown className="size-4" aria-hidden="true"/>
+          </summary>
+          <nav aria-label="Workspace administration" className="flex flex-wrap gap-1 border-t p-1 sm:max-w-xs">
+            <Button asChild variant={people?'secondary':'ghost'} size="sm"><Link to="?view=people" aria-current={people?'page':undefined}>People &amp; teams</Link></Button>
+            <Button asChild variant={settings?'secondary':'ghost'} size="sm"><Link to="?view=settings" aria-current={settings?'page':undefined}>Organization settings</Link></Button>
+            {owner && <Button asChild variant={rules?'secondary':'ghost'} size="sm"><Link to="?view=rules" aria-current={rules?'page':undefined}>Workflow rules</Link></Button>}
+            {owner && <Button asChild variant={billing?'secondary':'ghost'} size="sm"><Link to="?view=billing" aria-current={billing?'page':undefined}>Billing</Link></Button>}
+          </nav>
+        </details>
+      </div>}
     </header>
     {!id && list.isSuccess && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {list.data.map(org => <Link className="rounded-xl border bg-card p-4 shadow-sm hover:border-primary" key={org.id} to={'/organizations/'+org.id}>
-        <strong className="block truncate">{org.name}</strong><span className="text-sm text-muted-foreground">{org.ownerId===userId?'Owner':'Member'} · Open projects →</span>
+        <strong className="block truncate">{org.name}</strong><span className="text-sm text-muted-foreground">{org.ownerId===userId?'Owner':'Member'} · Open workspace →</span>
       </Link>)}
     </div>}
     {(list.isLoading || dir.isLoading) && <p role="status">Loading workspaces…</p>}
@@ -110,7 +136,8 @@ function Workspace({ id }: { id?: string }) {
         </form>
       </div>}
       {data && settings && <SettingsPanel name={data.name} path={'/'+data.id} owner={owner}/>}
-      {data && docs && userId && <Documents key={userId+data.id+params.get('doc')} initial={params.get('doc')??undefined} org={data.id} userId={userId}/>}
+      {documentWorkspace && docs && userId && <Documents key={userId+documentWorkspace+params.get('doc')}
+        initial={params.get('doc')??undefined} org={documentWorkspace} userId={userId} workspaceAvailable={!!data}/>}
       {data && rules && owner && userId && <WorkspaceRules key={userId+data.id} org={data.id} userId={userId}/>}
       {data && rules && !owner && <p role="alert">Only the workspace owner can manage rules.</p>}
       {data && billing && !owner && <p role="alert">Only the organization owner can manage billing.</p>}
@@ -120,10 +147,10 @@ function Workspace({ id }: { id?: string }) {
       {data && !params.get("preview") && !people && !settings && !billing && !docs && !rules && !overview && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
       {data && people && <div className="space-y-4 rounded-xl border bg-card p-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
-          {owner && <WorkspaceTeams key={data.id+params.get('team')} directory={data} initialTeam={params.get('team')}/>}
-          <h2 className="text-lg font-semibold">People</h2>
+          <h2 id="workspace-people-heading" tabIndex={-1} className="text-lg font-semibold">People &amp; teams</h2>
           <Input className="sm:max-w-xs" type="search" aria-label="Find members" placeholder="Filter by user ID or role…" value={memberSearch} onChange={event=>setMemberSearch(event.target.value)}/>
         </header>
+        {owner && <WorkspaceTeams key={data.id+params.get('team')} directory={data} initialTeam={params.get('team')}/>}
         <ul className="divide-y text-sm">
           {[{id:'owner',userId:data.ownerId},...data.people].map(m=>{
             const role=m.id==='owner'?'Owner':'Member'
@@ -145,9 +172,9 @@ function Workspace({ id }: { id?: string }) {
             const result = await api<{ code: string }>('/' + id + '/invitations', 'POST', { email }); setIssued(result.code); setEmail('')
           })
         }}>
-          <label className="grid gap-2">Invite by verified email<Input type="email" required maxLength={320} value={email} onChange={e => setEmail(e.target.value)} /></label>
+          <label className="grid gap-2">Invite by verified email<Input id="workspace-invite-email" type="email" required maxLength={320} value={email} onChange={e => setEmail(e.target.value)} /></label>
           <Button>Create private invitation</Button>
-          {issued && <label className="grid gap-2">Share privately. Paste this code in Organizations within 48 hours.<Input readOnly value={issued} onFocus={e => e.target.select()} /></label>}
+          {issued && <label className="grid gap-2">Share privately. The recipient can use this code in All workspaces within 48 hours.<Input readOnly value={issued} onFocus={e => e.target.select()} /></label>}
         </form>}
         {owner && data.invitations.map(inv => <div key={inv.digest} className="flex flex-wrap items-center gap-3"><span>{inv.email} · Pending</span>
           <Button variant="outline" onClick={() => action.mutate(async () => { await api('/' + id + '/invitations/' + inv.digest, 'DELETE'); setIssued('') })}>Revoke invitation</Button></div>)}

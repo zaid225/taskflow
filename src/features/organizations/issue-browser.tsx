@@ -31,6 +31,8 @@ type Props = {
   triage?:boolean
   shared?:import('../../../shared/schemas/project-view').ProjectView[]
   publish?:(input:{name:string;layout:SharedView})=>void
+  editShared?:(id:string)=>void
+  sharedEdit?:{name:string;stale:boolean;save:(input:{name:string;layout:SharedView})=>void}
   removeShared?:(id:string)=>void
   apply:(input:BulkIssues,done:()=>void)=>void
   advanced?: boolean
@@ -178,6 +180,7 @@ export function IssueBrowser(props:Props) {
   const [saved,setSaved] = useState(()=>readViews(storageKey))
   const [expanded,setExpanded] = useState(false)
   const [name,setName] = useState('')
+  const [sharedName,setSharedName]=useState(props.sharedEdit?.name??'')
   const [favorites,saveFavorites]=usePreference<string[]>(storageKey+':favorites',z.array(z.uuid()).max(200),[])
   const [recent,saveRecent]=usePreference<string[]>(storageKey+':recent',z.array(z.uuid()).max(20),[])
   const [subset,choose]=useState('')
@@ -296,6 +299,18 @@ export function IssueBrowser(props:Props) {
           }}>Share with project</Button>}
       </form>
     </section>}
+    {props.sharedEdit&&<form className="flex flex-wrap items-end gap-2 rounded-md border p-3" onSubmit={event=>{
+      event.preventDefault()
+      if(!props.sharedEdit||props.busy||props.sharedEdit.stale||!sharedName.trim())return
+      if(window.confirm('Replace the shared name, layout and filters for everyone who can access this project?'))
+        props.sharedEdit.save({name:sharedName.trim(),layout:{version:1,filters:filter,board,grouped,hidden,swimlane}})
+    }}>
+      <label className="grid min-w-40 flex-1 gap-1 text-sm">Shared view name
+        <Input value={sharedName} maxLength={40} onChange={event=>setSharedName(event.target.value)}/>
+      </label>
+      <Button disabled={!sharedName.trim()||props.busy||props.sharedEdit.stale}>Update shared view</Button>
+      {props.sharedEdit.stale&&<p role="alert" className="w-full text-sm">Someone updated this view. Copy your filters if needed, then exit and reopen the view to load the latest version.</p>}
+    </form>}
     {!!props.shared?.length && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">Project views
       {props.shared.map(({id,name,layout})=><div className="flex rounded-lg border" key={id}>
         <Button size="sm" variant="ghost" onClick={()=>{
@@ -305,6 +320,8 @@ export function IssueBrowser(props:Props) {
           hide(layout.hidden??[])
           props.switchView(layout.board)
         }}>{name}</Button>
+        {props.editShared&&<Button type="button" size="sm" variant="ghost" aria-label={'Edit shared view '+name}
+          disabled={props.busy} onClick={()=>props.editShared?.(id)}>Edit</Button>}
         {props.removeShared && <Button size="icon-sm" variant="ghost" disabled={props.busy} aria-label={'Remove shared view '+name}
           onClick={()=>{if(window.confirm('Remove this view for everyone in this project?'))props.removeShared?.(id)}}><X/></Button>}
       </div>)}

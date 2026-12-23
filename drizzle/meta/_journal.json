@@ -169,6 +169,41 @@
       "when": 1797445448859,
       "tag": "0023_workspace_events",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797677879666,
+      "tag": "0024_issue_comment_reactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797948799358,
+      "tag": "0025_shared_view_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797949282169,
+      "tag": "0026_cycle_closures",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797951502862,
+      "tag": "0027_cycle_commitments",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797951821873,
+      "tag": "0028_cycle_scope_timeline",
+      "breakpoints": true
     }
   ]
 }

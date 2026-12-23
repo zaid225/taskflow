@@ -1,12 +1,12 @@
-# TaskFlow readiness review · 17 December 2026
+# TaskFlow readiness review · 23 December 2026
 
 Scope is the 26 requested modules. Core means the specific requested workflow has local code across its main steps. Partial means a significant step still needs work. Missing means the requested product module has no dedicated implementation. These ratings do not certify a deployed build. A migration number marks a dependency for at least one listed capability.
 
-The connected database now matches the hashes and timestamps of all 24 journal entries through 0023. The approved upgrade also refreshed private Broadcast. All 14 new tables have RLS enabled, existing workspace tickets received references and the restricted team schema check passed. Hosted flags and deployment remain separate. See [activation steps](integration-activation.md) and [private team design](private-teams.md). Automated tests use isolated databases and provider fixtures.
+The deployment preflight confirmed that the connected database matches the hashes and timestamps of all 24 journal entries through 0023. The approved upgrade also refreshed private Broadcast. All 14 new tables have RLS enabled, existing workspace tickets received references and the restricted team schema check passed. Feature activation still depends on hosted bindings and schema. See [activation steps](integration-activation.md) and [private team design](private-teams.md). Automated tests use isolated databases and provider fixtures.
 
 | Module | Local assessment | Next acceptance test or gap |
 |---|---|---|
-| Organizations | Partial · workspace settings, invitations and switching | Guide a new owner through team creation and first issue |
+| Organizations | Partial · workspace settings, invitations and switching | Empty projects offer first-issue, team management and invitation actions. Verify with first-time users on mobile and desktop |
 | Teams | Partial · 0014, 0018–20 · managed projects, rosters and private previews | Guests already need workspace membership. Local tests cover guest removal and private transitions. Verify live revocation across clients |
 | Projects | Core · 0016 · leads, milestones and health records | Verify reassignment after lead removal and stale revision handling |
 | Issues | Core · 0014, 0018, 0021 · workspace and team numbers, recurrence | Test simultaneous creates and retry a scheduled occurrence |
@@ -15,18 +15,18 @@ The connected database now matches the hashes and timestamps of all 24 journal e
 | Labels | Core · 32 grouped definitions with descriptions and seven colors | Check already-applied labels during renames |
 | Statuses | Partial · 0020 · 12 custom lanes mapped to six stages | Verify lane-specific filters and reporting across every view |
 | Kanban | Core · grouped board, swimlanes and drag changes | Verify keyboard and touch movement under filters |
-| Sprints | Partial · 0021 · UTC schedules and rollover | Capture cycle-start commitments, changes and final scope |
-| Roadmap | Partial · three-month view, project initiatives via 0016 | Cross-project initiatives and date edits on the timeline |
+| Sprints | Partial · 0021 · UTC schedules and rollover | Manual and scheduled rollover closures can snapshot final scope and points with migration 0026. Migration 0027 adds start commitments and net scope change counts. Migration 0028 adds an assignment and rollover timeline. Hosted verification remains open |
+| Roadmap | Partial · three-month view, project initiatives via 0016 | The hosted timeline supports revision-checked sprint and epic date edits. The local workspace directory lists existing project initiatives with scoped progress. Multi-project initiative ownership and drag scheduling remain open |
 | Inbox | Partial · comment feeds, read state and local snooze | Verify private live delivery and durable snooze across devices |
 | Notifications | Partial · preferences, due reminders and browser push | Test two devices and add email with opt-out and retries |
-| Documents | Partial · Markdown, revision conflict handling and history via 0014 | Opt-in revision publishing and refresh implemented. Presence and live character merging remain open |
-| Comments | Partial · replies, mentions and follows | Reactions, formatted replies and file permissions |
-| Saved views | Partial · 0015 · published project layouts | Workspace discovery and conflict-safe updates |
-| Search | Partial · authorized project text, comments and documents | Paginated project issue search covers title, team key, status and priority. Workspace-wide results still need broader entity coverage and benchmarks |
+| Documents | Partial · Markdown, revision conflict handling and history via 0014 | Shared Markdown editor supports lists, quotes, inline styling, and slash commands. Opt-in revision publishing uses private Broadcast with polling fallback and merges non-overlapping edits, including independent changes on the same line. Overlaps remain manual. Private editor presence is available behind a build flag and requires the optional Supabase authorization script. Same-revision cursor line indicators are implemented. Device-only drafts support recovery after a lost save response. Inline carets, per-keystroke sync and an offline write queue remain open |
+| Comments | Partial · replies, mentions and follows | Workspace issue comments and replies share the Markdown editor and preserve mentions. Reactions use additive migration 0024 and an opt-in Worker flag. PNG attachments reuse private issue storage. Additional file types and upload cleanup remain open |
+| Saved views | Partial · 0015 · published project layouts | Workspace directory supports server-side search and cursor pagination with saved-ID links. Owner-only updates compare revisions. Hosted editing requires migration 0025 and the Worker flag |
+| Search | Partial · authorized project text, comments and documents | Workspace search queries authorized project titles, issue and planning titles, team keys, labels, document text and comments. Results support category navigation up to 10 pages of 20. Workspace issue lists also support persistent display preferences. Benchmark search in large workspaces and consider indexed search when justified |
 | Triage | Partial · 0022 · accept, snooze, restore, assign, decline and mark duplicates | Title rules can assign the workspace owner. Verify intake audit entries under 0023 and test cross-team routing with live Clerk sessions. Local routing supports title and label matches |
 | Automations | Partial · priority rules and recurring work via 0021 | General triggers, conditions, actions and run history |
 | GitHub | Partial · App authorization, issue import, manual two-way issue state sync and review reads | Signed webhook currently acknowledges without synchronizing. Deduplicate and process events |
-| AI Planning | Partial · local proposals and explicit approval | Verify Gemini output, distributed budgets and hosted access |
+| AI Planning | Partial · local proposals and explicit approval | The local planner reports the selected OpenRouter model. Gemini live output, distributed budgets and hosted access still need verification |
 | Analytics | Partial · 0017 · eight weekly windows, points and completion data | Measure team velocity against committed scope and disclose missing history |
 | Billing | Partial · owner checkout, invoice export and provider checks | Signed subscription receipts under 0023 need live renewal and replay tests. Add refunds and disputes |
 | Audit logs | Partial · owner-only metadata log under 0023 | Record access, role, integration, billing and configuration changes with retention controls |
@@ -50,3 +50,22 @@ See [module notes](linear-modules.md) and [annual billing](annual-billing.md). C
 ### Private Broadcast installation
 
 On 17 December 2026 the connected database reported four personal ticket policies, two enabled personal discussion triggers and 21 enabled workspace refresh triggers after installation. That initial check preceded the approved upgrade through 0023. The new total is 36 workspace refresh triggers plus two personal ticket triggers. No publication changes were needed. The updated client still requires deployment and live two-session verification. See [workspace Realtime](workspace-realtime.md).
+
+
+## Hosted release · 23 December 2026
+
+[TaskFlow](https://taskflow.zaidansari2249.workers.dev/) served Worker version `6c373b30-ddfb-4728-a1df-05e89ce1756c` for the workspace layout release. The previous version was `6e614273-af79-429b-9ba1-f3d5f1c1ae81`. The build includes workspace issue display preferences, paginated search, document editing and recovery updates, and the annual checkout review layout. Hosted binding names, types and visible configuration matched the prior version. The Clerk publishable key matched the previous frontend and the build scan found zero matches for locally configured secret values.
+
+Release checks passed for 277 automated tests, lint, TypeScript, the release build, the local Worker smoke test and the Wrangler dry run. The hosted smoke test verified the new entry asset, SPA deep links, the health endpoint, the push service worker and unauthenticated rejection for tasks, profile, workspaces, billing, search and MCP. Live authenticated persistence, private Broadcast delivery and browser push delivery require separate verification.
+
+The read-only database preflight confirmed the checked-in migration hashes through 0023. Migrations 0024–0028 remain pending. Their Worker feature flags are absent in this release. They cover comment reactions, editable shared-view revisions, cycle closing snapshots, start commitments and cycle scope events. The document presence authorization script and its client flag are also a separate activation step. No migrations or secret changes were made for this deployment.
+
+The roadmap date editor was subsequently deployed as Worker version `d80964d1-2ea5-42f8-9e69-d329b9bc62f7`. The hosted homepage, sign-in, roadmap deep link and new asset passed smoke checks. The date endpoint returned 401 without a session. Signed-in production writes were not exercised.
+
+### Remaining implementation and activation
+
+1. **Tenant and collaboration acceptance.** Verify team membership and guest removal, issue visibility after revocation, custom lane behavior, recurrence, triage and search with multiple real Clerk sessions. Verify Realtime and push on separate browsers. These flows have source and automated coverage with varying scopes.
+2. **Additive database features.** Rehearse 0024–0028 as a separate release, then enable one feature at a time after schema approval. Verify private reactions, shared-view revision conflicts and cycle history against real roles.
+3. **Provider integrations.** GitHub App authorization and manual issue sync exist. Durable, deduplicated webhook processing and unattended sync are unfinished. Hosted AI planning needs provider activation with distributed quotas. MCP uses short-lived manual read grants with live authorization checks. Managed client authorization and refresh are unfinished. Hosted Razorpay checkout still requires production configuration and test payments, renewal and webhook reconciliation.
+4. **Product features.** Add multi-project initiative ownership and drag scheduling, broader automation rules and run history, richer analytic metrics, customer-facing intake, release publishing, and wider audit coverage. Extend documents to per-keystroke collaboration and notifications to email if needed.
+5. **Sync and operations.** Add durable offline writes with revision and idempotency checks, a resumable change feed, provider outbox delivery, and staging load and failover verification. Keep payment and permission changes online.

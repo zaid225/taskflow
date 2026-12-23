@@ -1,3 +1,5 @@
+import type { ProjectView, ViewUpdate } from '../../../shared/schemas/project-view'
+import { WorkspaceGettingStarted } from './workspace-getting-started'
 import { matchRoute } from '../../../shared/schemas/workspace-tools'
 import { ProjectSchedules } from './project-schedules'
 import { GithubConnection } from './github-connection'
@@ -48,6 +50,15 @@ function StatusControl({ status, label, onChange }: {
   </label>
 }
 
+function ProjectOptions({projects}:{projects:OrgProject[]}){
+  const teams=projects.filter(project=>project.team)
+  const other=projects.filter(project=>!project.team)
+  return <>
+    {!!teams.length&&<optgroup label="Teams">{teams.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</optgroup>}
+    {!!other.length&&<optgroup label="Projects">{other.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</optgroup>}
+  </>
+}
+
 export function ProjectWorkspace(props: Props) {
   const { directory, userId, api } = props
   const [params, setParams] = useSearchParams()
@@ -81,10 +92,10 @@ export function ProjectWorkspace(props: Props) {
   if (list.isPending) return <p role="status">Loading projects…</p>
   return <section className="space-y-5">
     {!project && <div className="flex flex-wrap items-end gap-3">
-      {projects.length > 0 && <label className="grid min-w-0 flex-1 gap-1 text-xs font-medium text-muted-foreground">Active project
+      {projects.length > 0 && <label className="grid min-w-0 flex-1 gap-1 text-xs font-medium text-muted-foreground">Team or project
         <TaskSelect className="max-w-sm text-foreground" value="" onChange={e => setParams({ project: e.target.value })}>
-          <option value="">Choose a project</option>
-          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <option value="">Choose a team or project</option>
+          <ProjectOptions projects={projects}/>
         </TaskSelect>
       </label>}
       {directory.ownerId === userId && !creating && <Button variant="outline" onClick={() => setParams({ project: selected, new: 'project' })}><Plus />Create project</Button>}
@@ -96,13 +107,39 @@ export function ProjectWorkspace(props: Props) {
       <Button disabled={create.isPending} variant="ghost" type="button" onClick={() => setParams(project ? { project: project.id } : {})}>Cancel</Button>
       {create.isError && <p role="alert">{create.error.message}</p>}
     </form>}
-    {!project && <p>{projects.length ? 'Choose an available project.' : 'Ask the organization owner to grant you project access.'}</p>}
+    {!project && <div className="space-y-2 rounded-lg border border-dashed p-4 text-sm">
+      <p role="status">{params.has('project')?'This team or project is unavailable.':projects.length?'Choose a team or project to open its issues.':'You have no accessible projects in this workspace.'}</p>
+      <p className="text-muted-foreground">{projects.length?'Choose a team or project from the list above.':'Ask a workspace owner to grant you access.'}</p>
+    </div>}
     {project && params.get("browse")==="issues" && <PagedIssues key={userId+org+project.id} org={org} user={userId} project={project} api={api} open={issue=>setParams(issue?{project:project.id,issue}:{project:project.id})}/>}
-    {project && params.get("browse")!=="issues" && <ProjectPanel key={userId+':'+project.id+':'+params.get('teamView')+':'+(params.get('layout')??'')} {...props} project={project} projects={projects} />}
+    {project && params.get('shared') && params.get('browse')!=='issues' &&
+      <SharedProjectView key={userId+':'+project.id+':'+params.get('shared')} {...props} project={project} projects={projects}
+        viewId={params.get('shared')!} close={()=>setParams({project:project.id})}/>}
+    {project && !params.get('shared') && params.get("browse")!=="issues" && <ProjectPanel key={userId+':'+project.id+':'+params.get('teamView')+':'+(params.get('layout')??'')} {...props} project={project} projects={projects} />}
   </section>
 }
 
-function ProjectPanel({ project, projects, api, directory, userId }: Props & { project: OrgProject; projects: OrgProject[] }) {
+function SharedProjectView({viewId,close,...props}:Props & {project:OrgProject;projects:OrgProject[];viewId:string;close:()=>void}){
+  const {api,directory,userId,project}=props
+  const query=useQuery({queryKey:['project-work',userId,directory.id,project.id,'shared',viewId],
+    queryFn:()=>api<ProjectView>('/'+directory.id+'/projects/'+project.id+'/views/'+encodeURIComponent(viewId)),
+    retry:false,gcTime:0,refetchInterval:30000})
+  if(query.isPending)return <p role="status">Opening shared view…</p>
+  if(query.isError)return <div role="alert" className="space-y-2">
+    <p>This shared view is unavailable.</p>
+    <div className="flex gap-2"><Button onClick={close}>Open project</Button>
+      <Button variant="outline" onClick={()=>void query.refetch()}>Retry view</Button></div>
+  </div>
+  return <>
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="min-w-0 font-medium wrap-anywhere">{query.data.name}</h2>
+      <Button variant="ghost" size="sm" onClick={close}>Exit shared view</Button>
+    </div>
+    <ProjectPanel {...props} sharedView={query.data}/>
+  </>
+}
+
+function ProjectPanel({ project, projects, api, directory, userId, sharedView }: Props & { project: OrgProject; projects: OrgProject[]; sharedView?:ProjectView }) {
   const cache = useQueryClient()
   const channel = useContext(InboxContext)
   const live = channel.live && channel.scope === userId + ':' + directory.id
@@ -116,15 +153,16 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
     onError:()=>toast.error('Could not issue or copy a project token. Check server settings and clipboard access.')})
   const mcpUrl = window.location.origin + '/api/v1/organizations' + path + '/mcp'
   const details = useQuery({ queryKey: [...scope, project.id], queryFn: () => api<ProjectContents>(path), retry: false, gcTime: 0, refetchInterval: pollInterval })
+  const [viewRevision,setViewRevision]=useState(sharedView?.revision)
   const [kind, setKind] = useState<WorkItem['kind']>('ticket')
   const [title, setTitle] = useState('')
   const [id, setId] = useState(() => crypto.randomUUID())
   const [params, setParams] = useSearchParams()
   const tab=params.get('teamView')
-  const [layout] = useState<SharedView|null>(()=>decodeView(params.get('layout'))??(tab?{
+  const [layout] = useState<SharedView|null>(()=>sharedView?.layout??decodeView(params.get('layout'))??(tab?{
     version:1,board:false,grouped:true,filters:{...defaults,kind:'ticket',status:tab==='Backlog'?'backlog':'',assignee:tab==='Triage'?'none':''}
   }:null))
-  const [view, setView] = useState(params.has('github')?'GitHub':tab==='Cycles'?'Backlog':(layout?.board||params.get('board')==='1')?'Board':'List')
+  const [view, setView] = useState(params.get('updates')==='initiatives'?'Updates':params.has('github')?'GitHub':tab==='Cycles'?'Backlog':(layout?.board||params.get('board')==='1')?'Board':'List')
   const [description,setDescription]=useState('')
   const [labels,setLabels]=useState<string[]>([])
   const [creatingIssue, setCreatingIssue] = useState(()=>params.get('new')==='issue')
@@ -165,9 +203,10 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
   return <fieldset disabled={save.isPending} className="min-w-0 space-y-4">
     <div className="flex flex-wrap items-center gap-3 border-b pb-3">
       <WorkspaceLogo name={project.name} path={path}/>
+      <span className="text-xs text-muted-foreground">{details.data.team?'Team':'Project'}</span>
       <TaskSelect aria-label="Active project" className="max-w-64 flex-1 border-transparent text-lg font-semibold md:text-lg"
         value={project.id} onChange={e=>setParams(e.target.value==='new'?{project:project.id,new:'project'}:{project:e.target.value,...(creatingIssue?{new:'issue'}:{})})}>
-        {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        <ProjectOptions projects={projects}/>
         {owner && <option value="new">+ Create project</option>}
       </TaskSelect>
       <StatusControl label="Project status" status={project.status} onChange={owner ? status => save.mutate(() => api(path, 'PATCH', { status })) : undefined} />
@@ -175,6 +214,9 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
         <Plus/>{creatingIssue?'Hide form':'New issue'}
       </Button>}
     </div>
+    {view==='List' && (!tab||tab==='Issues') && !creatingIssue && !active && !items.some(item=>item.kind==='ticket') &&
+      <WorkspaceGettingStarted userId={userId} org={directory.id} project={project.id}
+        owner={owner} team={!!details.data.team} onCreate={()=>setCreatingIssue(true)}/>}
     <nav aria-label="Project views" className="flex flex-wrap items-center gap-1">
       {details.data.team && <TaskSelect className="w-auto text-sm" aria-label="Team view" value={tab??'Issues'}
         onChange={e=>setParams({project:project.id,teamView:e.target.value})}>
@@ -199,7 +241,7 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
         </DropdownMenuContent>
       </DropdownMenu>
     </nav>
-    {view==='Updates' && details.data.views && <ProjectRecords key={path} owner={owner} roster={roster} path={path} scope={scope} items={items} open={open}/>}
+    {view==='Updates' && details.data.views && <ProjectRecords key={path} initialKind={params.get('updates')==='initiatives'?'Initiative':'Release'} owner={owner} roster={roster} path={path} scope={scope} items={items} open={open}/>}
     {view==='Settings' && owner && details.data.schedules && <ProjectSchedules key={path} path={path} scope={scope}/>}
     {view==='Settings' && details.data.team && owner && <Link className="inline-flex rounded text-sm font-medium text-primary underline" to={'?view=people&team='+project.id}>Manage team access</Link>}
     {view==='Settings' && details.data.manageRules && <WorkspaceRules org={directory.id} userId={userId} team={project.id} destinations={owner?projects.filter(p=>p.team&&p.id!==project.id):undefined}/>}
@@ -297,8 +339,19 @@ function ProjectPanel({ project, projects, api, directory, userId }: Props & { p
         <span className="text-xs">{stageNames[row.status]}</span>
       </Link>)}
     </section>}
-    {!!items.length && (view === 'List' || view === 'Board') && <IssueBrowser lanes={details.data.rules?.lanes} triage={!!details.data.team && tab==='Triage'} shared={details.data.views}
+    {(!!items.length || !!sharedView) && (view === 'List' || view === 'Board') && <IssueBrowser lanes={details.data.rules?.lanes} triage={!!details.data.team && tab==='Triage'} shared={details.data.views}
       publish={owner && details.data.views ? input=>save.mutate(()=>api(path+'/views','POST',input)):undefined}
+      editShared={owner && details.data.editViews && !sharedView ? id=>setParams({project:project.id,shared:id}):undefined}
+      sharedEdit={owner && sharedView && viewRevision!==undefined ? {
+        name:sharedView.name,
+        stale:sharedView.revision!==viewRevision && !save.isPending,
+        save:input=>save.mutate(async()=>{
+          const updated=await api<ProjectView>(path+'/views/'+sharedView.id,'PATCH',{...input,revision:viewRevision} satisfies ViewUpdate)
+          setViewRevision(updated.revision)
+          cache.setQueryData([...scope,project.id,'shared',sharedView.id],updated)
+          toast.success('Shared view updated')
+        }),
+      }:undefined}
       removeShared={owner && details.data.views ? id=>save.mutate(()=>api(path+'/views/'+id,'DELETE')):undefined}
       advanced={details.data.advanced} initial={layout} project={project.id} catalog={details.data.rules?.labels} names={details.data.rules?.names} colors={details.data.rules?.colors}
       self={owner?'owner':directory.people.find(m=>m.userId===userId)?.id}

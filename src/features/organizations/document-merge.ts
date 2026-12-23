@@ -12,19 +12,27 @@ function span(base:string[],version:string[]){
   return {start,end,lines:version.slice(start,tail)}
 }
 
+function combineSpans(base:string[],local:string[],remote:string[],joiner:string){
+  const [first,last]=[span(base,local),span(base,remote)].sort((a,b)=>a.start-b.start)
+  if(first.end>last.start||first.start===last.start)return
+  return [...base.slice(0,first.start),...first.lines,...base.slice(first.end,last.start),
+    ...last.lines,...base.slice(last.end)].join(joiner)
+}
+
 function combine(original:string,local:string,remote:string){
   if(local===original)return remote
   if(remote===original||local===remote)return local
-  const lines=original.split('\n')
-  const [first,last]=[span(lines,local.split('\n')),span(lines,remote.split('\n'))].sort((a,b)=>a.start-b.start)
-  if(first.end>last.start||first.start===last.start)return
-  return [...lines.slice(0,first.start),...first.lines,...lines.slice(first.end,last.start),
-    ...last.lines,...lines.slice(last.end)].join('\n')
+  // Preserve the original line merge behavior, then try independent edits within a line.
+  // Treat words as units so conflicting replacements cannot produce a blended word.
+  const tokens=(text:string)=>text.match(/[\p{L}\p{M}\p{N}]+|\s+|[^\s]/gu)??[]
+  return combineSpans(original.split('\n'),local.split('\n'),remote.split('\n'),'\n')??
+    combineSpans(tokens(original),tokens(local),tokens(remote),'')
 }
 
 export function mergeDocument(base:DocumentInput,draft:DocumentInput,latest:DocumentInput){
   if(base.id!==draft.id||latest.id!==base.id||draft.revision!==base.revision||latest.revision<=base.revision)return
-  const title=combine(base.title,draft.title,latest.title)
+  const title=draft.title===base.title?latest.title:
+    latest.title===base.title||draft.title===latest.title?draft.title:undefined
   const body=combine(base.body,draft.body,latest.body)
   return documentInput.safeParse({id:base.id,title,body,revision:latest.revision}).data
 }

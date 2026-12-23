@@ -1,19 +1,26 @@
+import { readDeviceDraft, removeDeviceDraft, saveDeviceDraft } from './document-drafts'
+import { DocumentPresence } from './document-presence'
 import { mergeDocument } from './document-merge'
 import { DescriptionPreview, FormattedEditor } from './issue-description'
-import { useEffect, useState } from 'react'
+import { InboxContext } from './use-inbox'
+import { useContext, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileText, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { documentInput, type DocumentInput, type DocumentSummary } from '../../../shared/schemas/workspace-tools'
-import { useOrganizationApi } from './use-workspaces'
+import { useOrganizationApi, WorkspaceApiError } from './use-workspaces'
 
 function editable({id,title,body,revision}:DocumentInput){
   return {id,title,body,revision}
 }
 
-export function Documents({org,userId,initial}:{org:string;userId:string;initial?:string}) {
+export function Documents({org,userId,initial,workspaceAvailable=true}:{
+  org:string;userId:string;initial?:string;workspaceAvailable?:boolean
+}) {
+  const channel=useContext(InboxContext)
+  const live=channel.live&&channel.scope===userId+':'+org
   const api=useOrganizationApi()
   const cache=useQueryClient()
   const path='/'+org+'/documents'
@@ -23,17 +30,72 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
   const [base,setBase]=useState<DocumentInput>()
   const [draft,edit]=useState<DocumentInput>()
   const [coedit,share]=useState(false)
+  const [cursorLine,setCursorLine]=useState<number>()
   const list=useQuery({queryKey:key,queryFn:()=>api<DocumentSummary[]>(path),refetchInterval:30000,gcTime:0})
   const doc=useQuery({queryKey:[...key,selected],queryFn:()=>api<DocumentInput>(path+'/'+selected),
-    enabled:!!selected,refetchInterval:coedit?4000:15000,gcTime:0,retry:false})
+    enabled:!!selected,refetchInterval:live?30000:coedit?4000:15000,gcTime:0,retry:false})
   const [versions,show]=useState(false)
+  const deviceKey = ['document-device-draft', userId, org]
+  const device = useQuery({
+    queryKey: deviceKey, queryFn: () => readDeviceDraft(userId, org),
+    enabled: list.isSuccess || !!draft, networkMode: 'always', retry: false, gcTime: 0,
+  })
+  const local = useMutation({
+    networkMode: 'always',
+    mutationFn: async (action: 'store' | 'restore' | 'remove') => {
+      const current = device.data
+      if (action === 'store' && draft) {
+        if (current?.draft.id !== draft.id && current && !window.confirm('Replace the draft saved on this device?')) return
+        const stored = await saveDeviceDraft(userId, org, editable(draft), current?.receipt)
+        if (!stored) {
+          await device.refetch()
+          throw new Error('The device draft changed in another tab. Review it before replacing it.')
+        }
+        cache.setQueryData(deviceKey, stored)
+        toast.success('Draft saved on this device')
+      }
+      if (action === 'remove' && current) {
+        await removeDeviceDraft(userId, org, current.receipt)
+        await device.refetch()
+      }
+      if (action === 'restore' && current) {
+        if (draft && !window.confirm('Replace the unsaved changes in this editor?')) return
+        const copy = current.draft
+        const latest = await api<DocumentInput>(path+'/'+copy.id).catch(error=>{
+          if (copy.revision===0 && error instanceof WorkspaceApiError && error.code==='NOT_FOUND') return undefined
+          throw error
+        })
+        if (latest) cache.setQueryData([...key, copy.id], latest)
+        const alreadySaved = latest && latest.title===copy.title.trim() && latest.body===copy.body
+        save.reset()
+        share(false)
+        show(false)
+        setCursorLine(undefined)
+        setBase(latest?.revision === copy.revision ? latest : undefined)
+        select(latest?.id ?? '')
+        edit(alreadySaved ? undefined : copy)
+        if (alreadySaved) {
+          toast.success('The server already has this draft.')
+          await removeDeviceDraft(userId, org, current.receipt)
+          await device.refetch()
+        }
+      }
+    },
+  })
   const history=useQuery({queryKey:[...key,selected,'history'],
     queryFn:()=>api<(DocumentInput & {savedAt:string})[]|null>(path+'/'+selected+'/history'),
     enabled:versions && doc.isSuccess,gcTime:0,retry:false})
   const save=useMutation({
+    networkMode:'always',
     mutationFn:(input:DocumentInput)=>api<DocumentInput>(path,'PUT',input),
     onError:()=>{if(selected) void doc.refetch()},
-    onSuccess:async saved=>{
+    onMutate: input => {
+      const stored = device.data
+      const copy = stored?.draft
+      if (copy?.id === input.id && copy.revision === input.revision &&
+          copy.title.trim() === input.title && copy.body === input.body) return stored?.receipt
+    },
+    onSuccess:async (saved,_input,receipt)=>{
       await cache.cancelQueries({queryKey:[...key,saved.id],exact:true})
       cache.setQueryData([...key,saved.id],saved)
       select(saved.id)
@@ -41,6 +103,11 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
       else edit(undefined)
       void cache.invalidateQueries({queryKey:key})
       void cache.invalidateQueries({queryKey:['workspace-content',userId,org]})
+      if(receipt) {
+        void removeDeviceDraft(userId,org,receipt)
+          .then(()=>cache.invalidateQueries({queryKey:deviceKey,exact:true}))
+          .catch(()=>toast.error('Document saved. The copy on this device could not be cleared.'))
+      }
       if(!coedit)toast.success('Document saved')
     },
   })
@@ -49,16 +116,21 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
     save.reset()
     share(false)
     show(false)
+    setCursorLine(undefined)
     edit(id?undefined:{id:crypto.randomUUID(),title:'',body:'',revision:0})
     select(id)
   }
   const dirty=draft?.body!==base?.body||draft?.title!==base?.title
   const remote=doc.isSuccess?doc.data:undefined
-  const {mutate,isPending,isError}=save
+  const {mutate,reset,isPending,isError,error}=save
   useEffect(()=>{
-    if(!coedit||!draft||!remote||isPending||isError)return
-    if(!dirty && remote.revision>draft.revision){
-      const timer=setTimeout(()=>{setBase(remote);edit(editable(remote))},0)
+    if(!workspaceAvailable||!coedit||!draft||!remote||isPending||local.isPending)return
+    const revisionConflict=isError&&error instanceof WorkspaceApiError&&error.code==='STALE_VERSION'
+    if(isError&&(!revisionConflict||remote.revision<=draft.revision))return
+    if(remote.revision>draft.revision){
+      const next=dirty?(base?mergeDocument(base,draft,remote):undefined):editable(remote)
+      if(!next)return
+      const timer=setTimeout(()=>{if(revisionConflict)reset();setBase(remote);edit(next)},0)
       return ()=>clearTimeout(timer)
     }
     if(!dirty||remote.revision!==draft.revision)return
@@ -66,10 +138,10 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
     if(!parsed.success)return
     const timer=setTimeout(()=>mutate(parsed.data),2500)
     return ()=>clearTimeout(timer)
-  },[coedit,draft,remote,dirty,isPending,isError,mutate])
-  if(list.isPending) return <p role="status">Loading documents…</p>
-  if(list.isError) return <Button onClick={()=>void list.refetch()}>Retry documents</Button>
-  const rows=list.data.filter(d=>d.title.toLowerCase().includes(search.toLowerCase()))
+  },[coedit,base,draft,remote,dirty,isPending,isError,error,mutate,reset,local.isPending,workspaceAvailable])
+  if(list.isPending && !draft) return <p role="status">Loading documents…</p>
+  if(list.isError && !draft) return <Button onClick={()=>void list.refetch()}>Retry documents</Button>
+  const rows=(list.data??[]).filter(d=>d.title.toLowerCase().includes(search.toLowerCase()))
   const valid=documentInput.safeParse(draft)
   const stale=draft && selected && doc.data && doc.data.revision!==draft.revision
   const merged=base&&draft&&doc.isSuccess&&stale?mergeDocument(base,draft,doc.data):undefined
@@ -77,14 +149,23 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="text-lg font-semibold">Documents</h2>
         <p className="text-sm text-muted-foreground">Everyone in this organization can read and edit these notes.</p></div>
-      <Button disabled={save.isPending} onClick={()=>open('')}><Plus/>New document</Button>
+      <Button disabled={save.isPending||local.isPending} onClick={()=>open('')}><Plus/>New document</Button>
     </header>
+    {device.data && <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+      <span className="mr-auto min-w-0 wrap-anywhere">On this device · {device.data.draft.title || 'Untitled draft'}</span>
+      <Button size="sm" variant="outline" disabled={save.isPending||local.isPending||!workspaceAvailable||!list.isSuccess}
+        onClick={()=>local.mutate('restore')}>Restore draft</Button>
+      <Button size="sm" variant="ghost" disabled={local.isPending||save.isPending}
+        onClick={()=>{if(window.confirm('Remove this draft from this device?'))local.mutate('remove')}}>Remove local draft</Button>
+    </div>}
+    {local.isError && <p role="alert">{local.error.message || 'Could not use device storage.'}</p>}
+    {(!workspaceAvailable || list.isError) && draft && <p role="status">The workspace is unavailable. You can keep editing and save a copy on this device.</p>}
     <div className="grid overflow-hidden rounded-xl border bg-card lg:min-h-96 lg:grid-cols-[16rem_1fr]">
       <aside className="space-y-2 border-b p-3 lg:border-r lg:border-b-0">
         <Input type="search" aria-label="Find documents" placeholder="Search titles…" value={search} onChange={e=>filter(e.target.value)}/>
         <div className="max-h-44 overflow-auto lg:max-h-[60vh]">
           {!rows.length && <p className="p-2 text-sm text-muted-foreground">{search?'No matching titles':'No documents yet'}</p>}
-          {rows.map(row=><button key={row.id} disabled={save.isPending} aria-pressed={row.id===selected} onClick={()=>open(row.id)}
+          {rows.map(row=><button key={row.id} disabled={save.isPending||local.isPending} aria-pressed={row.id===selected} onClick={()=>open(row.id)}
             className="control-focus flex w-full items-center gap-2 rounded-lg p-2 text-left text-sm hover:bg-muted aria-pressed:bg-secondary">
             <FileText className="size-4 shrink-0"/><span className="truncate">{row.title}
               <small className="block text-muted-foreground">{new Date(row.updatedAt).toLocaleDateString()}</small></span>
@@ -94,18 +175,23 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
       <article className="min-w-0 space-y-4 p-5 sm:p-8">
         {draft ? <form className="grid gap-4" onSubmit={e=>{
           e.preventDefault()
-          if(valid.success && !save.isPending && !stale && (!selected || doc.isSuccess)) save.mutate(valid.data)
+          if(workspaceAvailable && valid.success && !save.isPending && !local.isPending && !stale && (!selected || doc.isSuccess)) save.mutate(valid.data)
         }}>
           {selected&&<label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={coedit} disabled={save.isPending}
               onChange={e=>share(e.target.checked)}/>
-            Co-edit · publish after 2.5 seconds idle and check for changes every 4 seconds
+            Co-edit · publish after 2.5 seconds idle
           </label>}
+          {coedit&&<p className="text-xs text-muted-foreground">{live?'Live revision updates connected.':'Checking for new revisions every 4 seconds.'} Non-overlapping edits can combine automatically.</p>}
+          {coedit&&selected&&doc.isSuccess&&import.meta.env.VITE_DOCUMENT_PRESENCE_ENABLED==='true'&&
+            <DocumentPresence key={userId+':'+org+':'+selected} documentId={selected}
+              revision={remote?.revision===draft.revision && !dirty?draft.revision:undefined}
+              line={cursorLine} lineCount={draft.body.split('\n').length}/>}
           {coedit&&<p role="status">{save.isPending?'Publishing…':stale||save.isError||!remote?'Publishing paused. Review changes or retry.':dirty?'Unpublished edits':'Up to date · v'+draft.revision}</p>}
           <label>Title<Input required minLength={2} maxLength={120} placeholder="Project brief" value={draft.title}
-            disabled={save.isPending} onChange={e=>edit({...draft,title:e.target.value})}/></label>
+            disabled={save.isPending||local.isPending} onChange={e=>edit({...draft,title:e.target.value})}/></label>
           <FormattedEditor label="Content" limit={8000} placeholder="Write your notes or type / for formatting…"
-            busy={save.isPending} value={draft.body} change={body=>edit({...draft,body})}/>
+            busy={save.isPending||local.isPending} onCursorLine={setCursorLine} value={draft.body} change={body=>edit({...draft,body})}/>
           <p className="text-xs text-muted-foreground">{draft.body.length} / 8000 characters · {draft.revision?'Editing v'+draft.revision:'New document'}</p>
           {stale && doc.isSuccess ? <section className="space-y-3 rounded-lg border bg-muted/40 p-3">
             <p role="alert">Another editor saved v{doc.data.revision}. Your changes are still above.</p>
@@ -140,9 +226,12 @@ export function Documents({org,userId,initial}:{org:string;userId:string;initial
             </div>
           </section> : save.isError && <p role="alert">{save.error.message}</p>}
           {selected && doc.isError && <Button type="button" variant="outline" onClick={()=>void doc.refetch()}>Retry loading current revision</Button>}
+          <p className="text-xs text-muted-foreground">Device drafts expire after 7 days. Use this option on a device you trust.</p>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={(coedit&&!dirty) || !!stale || (!!selected && !doc.isSuccess) || !valid.success || save.isPending}>{save.isPending?'Saving…':'Save document'}</Button>
-            <Button type="button" variant="ghost" disabled={save.isPending} onClick={()=>{
+            <Button type="button" variant="outline" disabled={local.isPending||save.isPending||device.isFetching}
+              onClick={()=>local.mutate('store')}>Save on this device</Button>
+            <Button disabled={(coedit&&!dirty) || !!stale || (!!selected && !doc.isSuccess) || !workspaceAvailable || !valid.success || save.isPending || local.isPending}>{save.isPending?'Saving…':'Save document'}</Button>
+            <Button type="button" variant="ghost" disabled={save.isPending||local.isPending} onClick={()=>{
               if(!dirty&&selected||window.confirm('Discard unsaved document changes?')) {share(false);edit(undefined);if(selected) void doc.refetch()}
             }}>{coedit?'Stop editing':'Cancel'}</Button>
           </div>

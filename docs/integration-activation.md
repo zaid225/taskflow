@@ -29,3 +29,25 @@ Set MCP_GRANT_SECRET to 32 random bytes encoded as 64 hex characters in Worker s
 ## Verification
 
 Run npm test, npm run lint, npm run build:release and npm run test:worker. Provider tests use fixtures. Exercise cross-account isolation, simultaneous saves, GitHub state changes, token revocation and duplicate signed billing deliveries on isolated staging before enabling hosted features.
+
+## Workspace issue comment reactions
+
+Migration `0024_issue_comment_reactions.sql` adds a reaction table only. Its policies inherit issue comment visibility and restrict add/remove to the verified actor. The composite key makes repeated requests idempotent. Apply it with separate database approval, then set `ISSUE_REACTIONS_ENABLED=true` on the Worker. Verify that two authorized editors see shared totals, can remove only their own reaction, and lose access after project access is removed. Other viewers receive updates through discussion polling. Keep the flag disabled while the schema is unavailable.
+
+Workspace issue comments and replies can attach PNGs when `ISSUE_IMAGES_ENABLED` and the existing private issue bucket are configured. Files use the issue's private access scope. The comment stores a reference after posting. Uploads happen before posting, so abandoned drafts can leave unreferenced files. The existing 1 MB and 2048-pixel limits apply. No new bucket or migration is needed for comment attachments.
+
+### Editing published views
+
+Migration `0025_shared_view_revision.sql` adds a revision with an initial value of 1 to existing project views and grants column-limited updates protected by owner-only RLS. It leaves each view ID, name and layout intact. Apply it with separate database approval before enabling `SHARED_VIEW_EDITING_ENABLED=true` alongside workspace teams. Existing publishing and reading work with the flag off. To verify, open the same shared view in two owner sessions, save different layouts, and confirm that the stale save is rejected. Check that an editor can still open the view and cannot update it.
+
+### Cycle history
+
+After separately approving and applying `0026_cycle_closures.sql`, set `CYCLE_HISTORY_ENABLED=true` for the Worker. Cycles and Sprint planning show up to 25 newly recorded rollover closures with completed, carried-over and cancelled issue and point totals. The snapshot and rollover commit together. The history is append-only for the runtime role and inherits the project access boundary. Earlier closures and manual status-only changes have no snapshot, and cycle commitments are not recorded at start. Verify both a manual and scheduled rollover in staging and confirm an unauthorized user cannot read the records.
+
+### Cycle commitments
+
+Approve and apply `0027_cycle_commitments.sql` separately before enabling `CYCLE_COMMITMENTS_ENABLED=true`. Starting a planned cycle captures its assigned issue IDs and point total once. Scheduled cycles capture their starting scope after rollover. Active cycle reports show how many issues have entered or left the original scope. When cycle history is also enabled, the closing snapshot preserves those counts. Cycles already in progress when the feature is enabled lack a baseline. These counts compare two points in time and do not record each assignment event.
+
+### Cycle scope timeline
+
+Approve and apply `0028_cycle_scope_timeline.sql` separately before setting `CYCLE_SCOPE_TIMELINE_ENABLED=true`. The project cycle page shows the 50 latest recorded sprint assignments and rollovers, with a cycle filter over those results. Changes are recorded in the same transaction as the assignment. Repeated assignments to the same cycle and epic-only changes produce no entry. The append-only table inherits project access. Earlier assignments and deletions that occur outside the assignment workflow have no entries.

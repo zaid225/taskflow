@@ -6,6 +6,16 @@ import type { OrgProject } from '../../../shared/schemas/project-work'
 
 export type Workspace = Organization & { ownerId: string }
 
+export class WorkspaceApiError extends Error {
+  readonly code?:string
+
+  constructor(message:string,code?:string){
+    super(message)
+    this.name='WorkspaceApiError'
+    this.code=code
+  }
+}
+
 export function useOrganizationApi() {
   const { getToken } = useAuth()
   return async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -17,7 +27,7 @@ export function useOrganizationApi() {
     })
     if (!res.ok) {
       const error = await res.json().catch(() => null)
-      throw new Error(error?.error?.message ?? 'Could not access this workspace.')
+      throw new WorkspaceApiError(error?.error?.message ?? 'Could not access this workspace.',error?.error?.code)
     }
     if (res.status === 204) return undefined as T
     return (await res.json()).data

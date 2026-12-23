@@ -152,7 +152,9 @@ export function PlanningPanel({ canvas, userId, getToken, canvasSelection, disab
     <>
       <section aria-label="AI Planning Studio" className="min-w-0 space-y-4 p-4 pt-1">
         <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
-          <p className="text-muted-foreground">{checking ? 'Checking local provider…' : available ? 'Local AI provider available' : 'AI provider not configured'}</p>
+          <p className="text-muted-foreground">{checking?'Checking local provider…':provider.isError?'Could not check the AI provider.':
+            available?('OpenRouter · '+(provider.data.model??'Local model')):'Local AI is disabled or missing configuration.'}</p>
+          {provider.isError&&<Button type="button" size="sm" variant="outline" onClick={()=>void provider.refetch()}>Retry provider check</Button>}
           <Button type="button" variant="outline" size="sm" disabled={checking || busy} onClick={() => void provider.refetch()}>Check provider</Button>
         </div>
         <p className="text-sm text-muted-foreground">Provider requests send the brief and the selected step details. Keep credentials and sensitive project data out of these fields.</p>

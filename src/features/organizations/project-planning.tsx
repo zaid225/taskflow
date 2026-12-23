@@ -118,11 +118,29 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
         {['All','Current','Upcoming','Overdue','Unscheduled','Closed'].map(value=><option key={value}>{value}</option>)}
       </TaskSelect>
     </label>}
+    {group==='sprint'&&plan.cycleHistory&&<details className="rounded-xl border bg-card p-3" open={period==='Closed'||undefined}>
+      <summary className="control-focus cursor-pointer font-medium">Cycle history</summary>
+      <p className="mt-2 text-sm text-muted-foreground">Latest 25 rollover closures. Totals are recorded when each cycle closes.</p>
+      {!plan.cycleHistory.length&&<p className="mt-2 text-sm">No recorded closures yet.</p>}
+      <ul className="divide-y">
+        {plan.cycleHistory.map(closure=><li key={closure.id} className="space-y-1 py-3 text-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <strong className="wrap-anywhere">{closure.title}</strong>
+            <time className="text-muted-foreground" dateTime={closure.closedAt}>{new Date(closure.closedAt).toLocaleDateString()}</time>
+          </div>
+          {closure.scope&&<p>{closure.scope.committed} committed · {closure.scope.committedPoints} planned points · {closure.scope.added} added · {closure.scope.removed} removed</p>}
+          <p>{closure.completed} completed · {closure.moved} carried over · {closure.cancelled} cancelled</p>
+          <p className="text-muted-foreground wrap-anywhere">{closure.completedPoints} points completed · {closure.movedPoints} points carried to {closure.targetTitle} · {closure.cancelledPoints} points cancelled</p>
+        </li>)}
+      </ul>
+    </details>}
+    {group==='sprint'&&plan.cycleTimeline&&<CycleTimeline items={items} timeline={plan.cycleTimeline} open={open}/>}
     {!shown.length && <p role="status">No sprints in this window.</p>}
     {shown.map(parent=>{
       const rows = tickets.filter(t=>(links.get(t.id)?.[group]??null)===(parent?.id??null))
       const load = workload(rows)
       const done = rows.filter(t=>t.status==='done').length
+      const scope=parent?plan.cycleScopes?.[parent.id]:undefined
       return <section key={parent?.id??'unplanned'} className="overflow-hidden rounded-xl border bg-card">
         <header className="flex flex-wrap items-center gap-3 bg-muted px-4 py-3">
           <h3 className="font-semibold">{parent ? <button className="control-focus hover:underline" onClick={()=>open(parent)}>{parent.title}</button> : (group==='sprint'?'Backlog':'Without an epic')}</h3>
@@ -133,6 +151,15 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
           <span className="ml-auto text-xs">{done} of {rows.length} done · {rows.reduce((total,row)=>total+(row.points??0),0)} pts</span>
           {!!rows.length && <progress className="h-2 w-24 accent-primary" aria-label="Completed tickets" value={done} max={rows.length}/>}
         </header>
+        {parent&&group==='sprint'&&plan.cycleScopes&&parent.status==='todo'&&
+          <div className="px-4 pt-2"><Button variant="outline" size="sm" onClick={()=>{
+            if(window.confirm('Start this cycle and record its current issue assignments as the commitment?'))
+              update('/items/'+parent.id,{status:'in_progress',revision:parent.revision},'PATCH')
+          }}>Start cycle</Button></div>}
+        {parent&&group==='sprint'&&plan.cycleScopes&&parent.status==='in_progress'&&
+          <p className="px-4 py-2 text-xs text-muted-foreground">{scope?
+            scope.committed+' committed · '+scope.committedPoints+' planned points · '+scope.added+' added · '+scope.removed+' removed':
+            'No start commitment was recorded for this cycle.'}</p>}
         {rows.length>done && <p className="px-4 py-2 text-xs text-muted-foreground">
           Remaining · {load.points} points · {load.unestimated} unestimated · {load.unassigned} unassigned
         </p>}
@@ -159,6 +186,41 @@ export function Backlog({ preferenceKey, items, plan, update, open }: Props) {
       </section>
     })}
   </section>
+}
+
+function CycleTimeline({items,timeline,open}:Pick<Props,'items'|'open'> & {timeline:NonNullable<PlanningData['cycleTimeline']>}){
+  const [cycle,setCycle]=useState('')
+  const byId=new Map(items.map(item=>[item.id,item]))
+  const cycles=items.filter(item=>item.kind==='sprint')
+  const selected=cycles.some(item=>item.id===cycle)?cycle:''
+  const rows=timeline.filter(event=>!selected||event.fromCycle===selected||event.toCycle===selected)
+  function name(id:string|null){
+    return id?byId.get(id)?.title??'Unavailable cycle':'Backlog'
+  }
+  return <details className="rounded-xl border bg-card p-3">
+    <summary className="control-focus cursor-pointer font-medium">Cycle scope timeline</summary>
+    <p className="mt-2 text-sm text-muted-foreground">Filter the latest 50 assignment changes and rollovers.</p>
+    <label className="my-2 flex flex-wrap items-center gap-2 text-sm">Cycle
+      <TaskSelect className="w-auto max-w-full" value={selected} onChange={event=>setCycle(event.target.value)}>
+        <option value="">All cycles</option>
+        {cycles.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
+      </TaskSelect>
+    </label>
+    {!rows.length&&<p className="text-sm">No recorded changes in these results.</p>}
+    <ul className="divide-y">
+      {rows.map(event=>{
+        const issue=byId.get(event.ticket)
+        const action=event.rollover?'Rolled over':event.fromCycle&&event.toCycle?'Moved':event.toCycle?'Added':'Removed'
+        return <li key={event.id} className="space-y-1 break-words py-2 text-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            {issue?<button className="control-focus text-left font-medium hover:underline" onClick={()=>open(issue)}>{event.title}</button>:<strong>{event.title}</strong>}
+            <time className="text-muted-foreground" dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
+          </div>
+          <p className="text-muted-foreground">{action} · {name(event.fromCycle)} → {name(event.toCycle)}</p>
+        </li>
+      })}
+    </ul>
+  </details>
 }
 
 function SprintMove({source,rows,targets,update}:Pick<Props,'update'> & {

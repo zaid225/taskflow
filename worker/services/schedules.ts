@@ -19,8 +19,8 @@ type Repo=ReturnType<typeof orgProjectRepository>
 type Store=ReturnType<typeof scheduleRepository>
 type Actions=Pick<ReturnType<typeof orgProjectService>,'authorize'|'add'|'rollover'>
 
-export async function executeSchedule(job:DueJob,repo:Pick<Repo,'lock'|'find'|'items'|'updateItem'>,
-  store:Pick<Store,'list'|'start'|'advance'>,actions:Actions,today:string){
+export async function executeSchedule(job:DueJob,repo:Pick<Repo,'lock'|'find'|'items'|'captureCycle'>,
+  store:Pick<Store,'list'|'start'|'advance'>,actions:Actions,today:string,commitments=false){
   const project=job.project
   await repo.lock()
   await actions.authorize(project,true)
@@ -43,14 +43,11 @@ export async function executeSchedule(job:DueJob,repo:Pick<Repo,'lock'|'find'|'i
         const pending=tickets.filter(i=>i.status!=='done'&&i.status!=='cancelled').map(i=>i.id)
         completed=tickets.filter(i=>i.status==='done').length
         moved=pending.length
-        if(moved){
-          await actions.rollover(project,{source:source.id,target:item,tickets:pending,closeRevision:source.revision})
-        }else if(!(await repo.updateItem(project,source.id,{revision:source.revision,status:'done'})).length){
-          throw new Error('Cycle changed')
-        }
+        await actions.rollover(project,{source:source.id,target:item,tickets:pending,closeRevision:source.revision})
       }
     }
   }
+  if(commitments&&row.kind==='sprint')await repo.captureCycle(project,item)
   const history=[{date,item,moved,completed},...row.history].slice(0,12)
   if(!(await store.advance(job,{next,previous:item,history})).length)throw new Error('Schedule changed')
 }
@@ -64,8 +61,8 @@ export async function dispatchSchedules(env:WorkerBindings,connect=openDatabase)
       try{
         await withClerkTransaction(db,job.actor,async tx=>{
           const repo=orgProjectRepository(tx,job.org,true,true,true)
-          const actions=orgProjectService(repo,organizationRepository(tx,job.actor),job.actor,job.org)
-          await executeSchedule(job,repo,scheduleRepository(tx),actions,new Date().toISOString().slice(0,10))
+          const actions=orgProjectService(repo,organizationRepository(tx,job.actor),job.actor,job.org,env.CYCLE_HISTORY_ENABLED==='true',env.CYCLE_COMMITMENTS_ENABLED==='true',env.CYCLE_SCOPE_TIMELINE_ENABLED==='true')
+          await executeSchedule(job,repo,scheduleRepository(tx),actions,new Date().toISOString().slice(0,10),env.CYCLE_COMMITMENTS_ENABLED==='true')
         })
       }catch{failures++}
     }

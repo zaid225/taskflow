@@ -15,7 +15,7 @@ The owner routes are GET /api/v1/organizations/:org/billing and POST under /subs
 
 An owner-only RLS table stores the current subscription reference per organization and mode, plus the cancellation-request timestamp. Database transactions finish before provider calls. A committed reservation blocks duplicate creation. If the provider POST fails or the reference cannot be attached, a blank reservation blocks all subsequent attempts. An operator must reconcile against Razorpay using the taskflow_org note and merchant records before repairing that row. Never blindly retry or delete the reservation. No automatic history of replaced subscription references is kept.
 
-The Worker [fetches the subscription](https://razorpay.com/docs/api/payments/subscriptions/fetch-subscription-id) on demand before returning the report. A paid cycle with unexpired coverage is required. Test and live records are separate. There is no webhook receiver, background reconciliation, refund handling, tax invoicing or dunning automation. Before accepting money, test end-of-cycle cancellation and renewals with the merchant account, verify checkout host and fees, reconcile refunds and disputes, publish payment terms and provide a support contact. The automated suite mocks Razorpay.
+The Worker [fetches the subscription](https://razorpay.com/docs/api/payments/subscriptions/fetch-subscription-id) on demand before returning the report. A paid cycle with unexpired coverage is required. Test and live records are separate. Signed subscription webhooks can reconcile status when workspace events and the webhook secret are configured. Background reconciliation, refund handling, tax invoicing and dunning automation remain open. Before accepting money, test end-of-cycle cancellation and renewals with the merchant account, verify checkout host and fees, reconcile refunds and disputes, publish payment terms and provide a support contact. The automated suite mocks Razorpay.
 
 ## Billing history
 
@@ -24,3 +24,21 @@ Owners can open Plan & billing directly in the organization sidebar. GET `/api/v
 History covers the latest provider page for the current subscription. Replaced subscriptions, refunds and disputes need merchant-side reconciliation. Refresh invoices independently if the provider is unavailable. On staging, check a paid test invoice, an empty subscription, an expired subscription and a non-owner account. Confirm that switching organizations never carries over a receipt.
 
 Opening the hosted link starts a two-minute verification window. While the billing page is visible it requests status every ten seconds during created or authenticated states. Returning to the tab can also refresh status. A status change reloads invoices. If the window expires, use Check status. Only the Worker can verify payment and unlock the report. This polling does not reconcile webhook deliveries.
+
+
+## Proposed tier pricing and checkout
+
+Using the yearly rates on [Linear’s pricing page](https://linear.app/pricing), the half-price targets are Free at $0, Basic at $60 per seat per year, and Business at $96 per seat per year. Enterprise is custom-priced and has no public rate to halve. These USD figures are pricing references. Razorpay checkout currently charges in INR and validates the configured introductory ₹12 annual plan. Keep the introductory ₹12/year option available to both existing and new customers. Set fixed INR prices per seat before enabling the additional checkout choices.
+
+Create separate Razorpay test plans for the selected prices and intervals. The backend must bind each public tier to an allowlisted plan ID, validate amount, currency and billing interval before starting checkout, and snapshot the billable seat count. Keep the original provider plan ID valid for existing subscriptions so cancellation, invoices and webhook processing continue after a plan is retired from sale. Test subscription creation, cancellation, and duplicate or delayed webhook delivery before enabling live checkout. See [Razorpay plan creation](https://razorpay.com/docs/api/payments/subscriptions/create-plan).
+
+For webhook reconciliation, configure the Razorpay subscription webhook at `/api/v1/webhooks/razorpay` with the matching `RAZORPAY_WEBHOOK_SECRET` in the Worker and enable `WORKSPACE_EVENTS_ENABLED` on a database with the billing-event migration applied.
+
+
+## Checkout flow and capacity
+
+The billing page displays current plan and renewal status, an order review, a deliberate checkout creation step, and the hosted Razorpay link. The ₹12 plan is per workspace. The reviewed price, annual interval and maximum number of charges appear before the owner consents. Basic and Business previews use USD targets without buy buttons while fixed INR prices are pending.
+
+The Cloudflare Worker is the request entry point. It verifies the Clerk session and organization ownership. PostgreSQL commits the unique workspace-and-mode reservation before the Worker calls Razorpay. A second request reuses the saved link or waits for the reservation to resolve. A provider timeout leaves the reservation in place for merchant reconciliation. The owner’s return to TaskFlow triggers bounded status polling. The Worker reads Razorpay before granting paid access, and signed webhooks can record status receipts independently.
+
+Booking inventory and expiring seat locks serve a separate use case. TaskFlow sells a workspace subscription with no finite inventory, so PostgreSQL supplies the concurrency guard. If payment follow-up work later needs asynchronous delivery, commit an outbox row with the billing state change, then dispatch idempotent jobs from that durable record. Add traffic admission controls when measured demand or provider limits warrant them.

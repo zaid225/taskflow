@@ -167,7 +167,7 @@ it('rejects incomplete OpenRouter answers, refusals and tool calls',async()=>{
 it('accepts a namespaced free model and rejects URLs and pasted GitHub credentials',async()=>{
   const {app,provider}=fixture()
   const status=async(model:string)=>(await app.request(baseUrl+'/status',{}, {...configured,OPENROUTER_PLANNING_MODEL:model})).json()
-  expect(await status('vendor/model:free')).toEqual({data:{available:true}})
+  expect(await status('vendor/model:free')).toEqual({data:{available:true,model:'vendor/model:free'}})
   expect(await status('https://example.invalid/model')).toEqual({data:{available:false}})
   const brief={...request.brief,description:'github_pat_'+'X'.repeat(40)}
   expect((await app.request(baseUrl+'/plan',post({...request,brief}),configured)).status).toBe(400)

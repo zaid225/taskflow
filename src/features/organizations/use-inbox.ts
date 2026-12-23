@@ -1,5 +1,5 @@
 import { createContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth } from '@clerk/react'
 import { z } from 'zod'
 import type { InboxEntry } from '../../../shared/schemas/project-work'
@@ -53,6 +53,33 @@ export function useInboxPreferences(scope: string) {
   return { read, setRead, until, setUntil, muted, setMuted }
 }
 
+function refreshWorkspace(cache: QueryClient, user: string, org: string, events: Set<string>) {
+  // Access removal also uses the original inbox signal.
+  const access = events.has('changed') || events.has('directory') ||
+    events.has('connected') || events.has('network-reconnect')
+  const project = access || events.has('project')
+  return cache.invalidateQueries({
+    refetchType: 'active',
+    predicate: ({queryKey: [family, actor, scope]}) => {
+      if (actor !== user) return false
+      if (family === 'organizations') return access && (scope === 'list' || scope === org)
+      if (family === 'issue-comments' || family === 'workspace-settings' || family === 'audit') {
+        return (project || family === 'audit') && typeof scope === 'string' &&
+          (scope === '/' + org || scope.startsWith('/' + org + '/'))
+      }
+      if (scope !== org) return false
+      switch (family) {
+        case 'documents': return access || events.has('documents')
+        case 'rules': return project || events.has('rules')
+        case 'teams':
+        case 'project-work': return project
+        case 'workspace-content': return project || events.has('documents')
+        default: return false
+      }
+    },
+  }, { cancelRefetch: !events.has('network-reconnect') })
+}
+
 export function useInboxChannel(user: string, org: string, report: (scope: string) => void) {
   const { getToken } = useAuth()
   const token = useRef(getToken)
@@ -63,6 +90,23 @@ export function useInboxChannel(user: string, org: string, report: (scope: strin
   const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
   const configured = !!user && !!org && import.meta.env.VITE_WORKSPACE_REALTIME_ENABLED === 'true' &&
     /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url ?? '') && /^sb_publishable_[\w-]+$/.test(key ?? '')
+
+  useEffect(() => {
+    if (!user || !org) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function reconcile() {
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = undefined
+        void refreshWorkspace(cache, user, org, new Set(['network-reconnect']))
+      }, 250)
+    }
+    window.addEventListener('online', reconcile)
+    return () => {
+      window.removeEventListener('online', reconcile)
+      clearTimeout(timer)
+    }
+  }, [cache, org, user])
 
   useEffect(() => {
     if (!configured) return
@@ -81,26 +125,7 @@ export function useInboxChannel(user: string, org: string, report: (scope: strin
         timer = undefined
         const events = new Set(pending)
         pending.clear()
-        // Access removal also uses the original inbox signal.
-        const access = events.has('changed') || events.has('directory') || events.has('connected')
-        const project = access || events.has('project')
-        void cache.invalidateQueries({ predicate: ({queryKey: [family, actor, scope]}) => {
-          if (actor !== user) return false
-          if (family === 'organizations') return access && (scope === 'list' || scope === org)
-          if (family === 'issue-comments' || family === 'workspace-settings' || family === 'audit') {
-            return (project || family === 'audit') && typeof scope === 'string' &&
-              (scope === '/' + org || scope.startsWith('/' + org + '/'))
-          }
-          if (scope !== org) return false
-          switch (family) {
-            case 'documents': return access || events.has('documents')
-            case 'rules': return project || events.has('rules')
-            case 'teams':
-            case 'project-work': return project
-            case 'workspace-content': return project || events.has('documents')
-            default: return false
-          }
-        } })
+        void refreshWorkspace(cache, user, org, events)
       }, 250)
     }
     function connectionStatus(live: boolean) {

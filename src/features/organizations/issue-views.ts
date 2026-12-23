@@ -79,3 +79,10 @@ export function boardGroups(rows:WorkItem[],items:WorkItem[],roster:Map<string,s
     return Number(a.id==='none')-Number(b.id==='none')||a.name.localeCompare(b.name)
   })
 }
+
+export const workspaceIssueDisplay = z.strictObject({
+  grouping: z.enum(['Status','Priority','Project','Due date','None']),
+  density: z.enum(['compact','comfortable']),
+  showLabels: z.boolean(),
+})
+export type WorkspaceIssueDisplay = z.infer<typeof workspaceIssueDisplay>

@@ -3,7 +3,7 @@ import { proposalSchema, type PlanningRequest } from '../../../../shared/workflo
 
 const root = '/api/v1/workflows/ai'
 const error = z.object({ error: z.object({ code: z.string(), message: z.string().max(200) }) })
-const status = z.object({ data: z.object({ available: z.boolean() }) })
+const status = z.object({ data: z.object({ available: z.boolean(), model: z.string().optional() }) })
 
 export function planningApi(getToken: () => Promise<string | null>) {
   async function request(path: string, signal: AbortSignal, body?: PlanningRequest) {

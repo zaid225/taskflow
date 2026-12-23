@@ -26,3 +26,19 @@ export interface ProjectActivity {
   metrics:{completed:number;points:number;measured:number;hours:number|null}
   recent:{id:string;item:string;at:string;changed:string[];mine:boolean;before:string|null;after:string}[]
 }
+
+
+export const initiativeDirectoryQuery = z.strictObject({
+  search:z.string().trim().max(120).refine(text=>!text.includes('\0')).optional(),
+  state:z.enum(recordStates.Initiative).optional(),
+  after:z.templateLiteral([z.iso.date(),':',z.uuid()]).optional(),
+  limit:z.coerce.number().int().min(1).max(50).default(20),
+})
+export type InitiativeDirectoryQuery = z.infer<typeof initiativeDirectoryQuery>
+export type InitiativeDirectory = {
+  items:{
+    id:string;title:string;state:typeof recordStates.Initiative[number];date:string|null;
+    projectId:string;project:string;linked:number;completed:number
+  }[]
+  next:string|null
+}

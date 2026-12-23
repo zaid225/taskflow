@@ -70,10 +70,22 @@ export const defaultSettings:WorkflowSettings={
   revision:0,names:{todo:'To Do',in_progress:'In Progress',done:'Done'},labels:[],rule:null,
 }
 
+export const contentSearchCategories = ['projects','work','documents','descriptions','comments'] as const
+export const contentSearchPageSize = 20
+export const contentSearchMaxPage = 10
 export const contentSearch = z.strictObject({
   text:z.string().trim().min(2).max(100).refine(value=>!value.includes('\0')),
+  pagination:z.strictObject({
+    category:z.enum(contentSearchCategories),
+    page:z.int().min(1).max(contentSearchMaxPage),
+  }).optional(),
 })
+export type ContentSearchInput = z.infer<typeof contentSearch>
+export type ContentSearchCategory = typeof contentSearchCategories[number]
 export type ContentHits = {
+  more?: ContentSearchCategory[]
+  projects:{id:string;title:string}[]
+  work:{id:string;projectId:string;title:string;kind:string;issueKey:string|null}[]
   documents:{id:string;title:string;excerpt:string}[]
   descriptions:{id:string;projectId:string;title:string;excerpt:string}[]
   comments:{id:string;projectId:string;title:string;excerpt:string;commentId:string}[]

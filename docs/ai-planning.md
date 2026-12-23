@@ -11,11 +11,11 @@ Use an isolated development workspace for testing. The following settings belong
 | `APP_ENV` | Must be `development` |
 | `AI_PLANNING_ENABLED` | Set to `true` when ready to permit local provider requests |
 | `OPENROUTER_API_KEY` | Server-side OpenRouter API key |
-| `OPENROUTER_PLANNING_MODEL` | Model identifier supporting strict structured output via OpenRouter chat completions |
+| `OPENROUTER_PLANNING_MODEL` | `google/gemini-2.5-flash-lite` is the example model. Alternatives need strict structured output support via OpenRouter chat completions |
 
-Restart `npm run dev` and use the configured Clerk account on `http://localhost:8787`. Keep OpenRouter credentials out of Vite variables and browser storage. The route also checks for a loopback hostname and the absence of a Hyperdrive binding. Existing Clerk origin and session checks still apply. Leave V4's `VITE_WORKFLOW_TASK_CREATION` flag off when testing planning.
+Restart the local server after changing these settings and use the configured Clerk account on `http://localhost:8787`. Keep OpenRouter credentials out of Vite variables and browser storage. The route also checks for a loopback hostname and the absence of a Hyperdrive binding. Existing Clerk origin and session checks still apply. Leave V4's `VITE_WORKFLOW_TASK_CREATION` flag off when testing planning.
 
-The status request reports provider availability without calling OpenRouter. Each generation or refinement requires explicit consent for one potentially billable request and a separate action button. The client resets consent after sending. Cancellation stops the local request and signals the upstream fetch. An upstream service may already have started processing the request.
+The status request reports local configuration and the selected model without calling OpenRouter or returning the API key. Availability does not verify provider access or funds. For the existing Gemini shortcut, run `npm run dev:gemini` to opt in for the local process. Each generation or refinement requires explicit consent for one potentially billable request and a separate action button. The client resets consent after sending. Cancellation stops the local request and signals the upstream fetch. An upstream service may already have started processing the request.
 
 ## Request and response
 

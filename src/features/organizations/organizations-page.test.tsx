@@ -218,6 +218,35 @@ it('keeps creation compact, preserves a hidden draft and submits it once',async(
   expect(writes).toEqual([expect.objectContaining({kind:'ticket',title:'Review onboarding'})])
 })
 
+it('finds initiatives across projects and opens the project initiatives editor',async()=>{
+  const org=crypto.randomUUID()
+  const project=crypto.randomUUID()
+  const shared={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const initiative={id:crypto.randomUUID(),kind:'Initiative',title:'Launch campaign',
+    state:'Planned',date:'2027-01-12',revision:1,notes:'Project plan',tickets:[]}
+  const queries:string[]=[]
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.includes('/initiatives')){
+      queries.push(path)
+      return Response.json({data:{next:null,items:[{...initiative,projectId:project,project:'Marketing',linked:3,completed:2}]}})
+    }
+    if(path.endsWith('/projects'))return Response.json({data:[{id:project,name:'Marketing',status:'todo'}]})
+    if(path.endsWith('/records'))return Response.json({data:[initiative]})
+    if(path.endsWith('/projects/'+project))return Response.json({data:{items:[],members:[],views:[]}})
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    return Response.json({data:path.endsWith(org)?shared:[shared]})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=Roadmap&roadmap=initiatives']}><QueryClientProvider client={new QueryClient()}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  await screen.findByText('2 of 3 issues done')
+  fireEvent.change(screen.getByLabelText('Initiative status'),{target:{value:'Planned'}})
+  await waitFor(()=>expect(queries.at(-1)).toContain('state=Planned'))
+  fireEvent.click(await screen.findByRole('link',{name:/Launch campaign/}))
+  expect(await screen.findByRole('heading',{name:'Launch campaign'})).toBeTruthy()
+  expect(screen.getByText('Project plan')).toBeTruthy()
+})
+
 it('switches between personal assignments, triage, roadmap and synced inbox',async()=>{
   const org=crypto.randomUUID()
   let synced=false
@@ -278,7 +307,12 @@ it('only starts annual checkout after consent and waits for server verification'
   render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=settings']}><QueryClientProvider client={new QueryClient()}>
     <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
   </QueryClientProvider></MemoryRouter>)
+  fireEvent.click(await screen.findByText('Upcoming plans'))
+  expect(screen.getByText('$60 per seat/year target')).toBeTruthy()
+  expect(screen.getByText('$96 per seat/year target')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:/Basic|Business/})).toBeNull()
   fireEvent.click(await screen.findByText('Review subscription'))
+  expect(screen.getByRole('heading',{name:'Review annual subscription'})).toBeTruthy()
   expect(screen.getByText(/Authorize ₹12 annually/)).toBeTruthy()
   expect(writes).toEqual([])
   fireEvent.click(screen.getByText('Create checkout'))
@@ -290,6 +324,41 @@ it('only starts annual checkout after consent and waits for server verification'
   fireEvent.click(checkout)
   expect(screen.getByText(/Checking for payment/)).toBeTruthy()
   expect(writes).toHaveLength(1)
+})
+
+it('groups workspace issues and restores personal display options after reopening',async()=>{
+  const org=crypto.randomUUID()
+  const second=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const issue={id:crypto.randomUUID(),projectId:org,project:'Platform',title:'Upgrade API',assignee:'owner',
+    kind:'ticket',status:'todo',priority:'high',dueDate:null,labels:['Breaking']}
+  const other={...issue,id:crypto.randomUUID(),projectId:second,project:'Mobile',title:'Fix keyboard',priority:'low',labels:[]}
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    const data=path.endsWith('/overview')?[issue,other]:path.endsWith(org)?workspace:path.endsWith('/rules')?{labels:[]}: [workspace]
+    return Response.json({data})
+  })
+  function mount(){
+    return render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=All+issues']}><QueryClientProvider client={new QueryClient()}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+    </QueryClientProvider></MemoryRouter>)
+  }
+  const first=mount()
+  await screen.findByText('Upgrade API')
+  fireEvent.click(screen.getByText('Display'))
+  fireEvent.change(screen.getByLabelText('Group by'),{target:{value:'Project'}})
+  fireEvent.change(screen.getByLabelText('Row density'),{target:{value:'comfortable'}})
+  fireEvent.click(screen.getByLabelText('Show issue labels'))
+  expect(screen.getByText('Platform').closest('summary')).toBeTruthy()
+  expect(screen.queryByText('Breaking')).toBeNull()
+  first.unmount()
+  mount()
+  await screen.findByText('Fix keyboard')
+  fireEvent.click(screen.getByText('Display'))
+  expect(screen.getByLabelText<HTMLSelectElement>('Group by').value).toBe('Project')
+  expect(screen.getByLabelText<HTMLSelectElement>('Row density').value).toBe('comfortable')
+  fireEvent.click(screen.getByText('Reset display'))
+  expect(screen.getByText('Breaking')).toBeTruthy()
 })
 
 it('shows project completion and drills into completed issues by label',async()=>{
@@ -367,6 +436,35 @@ it('creates shared notes and keeps unsaved text when another editor wins',async(
   fireEvent.click(screen.getByText('Save document'))
   await screen.findByText('Review newer changes')
   expect(screen.getByDisplayValue('Retain my changes')).toBeTruthy()
+})
+
+it('keeps open document edits on a transport failure and closes the editor on access denial',async()=>{
+  const org=crypto.randomUUID()
+  const directory={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  let connection:'available'|'offline'|'denied'='available'
+  const client=new QueryClient()
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    if(path.endsWith(org)) {
+      if(connection==='offline')throw new TypeError('Failed to fetch')
+      if(connection==='denied')return Response.json({error:{code:'NOT_FOUND',message:'Workspace unavailable.'}},{status:404})
+      return Response.json({data:directory})
+    }
+    return Response.json({data:path.endsWith('/documents')?[]:[directory]})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=documents']}><QueryClientProvider client={client}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  fireEvent.click(await screen.findByText('New document'))
+  fireEvent.change(screen.getByLabelText('Content'),{target:{value:'Keep this draft'}})
+  connection='offline'
+  await client.invalidateQueries({queryKey:['organizations','recipient',org]})
+  await screen.findByText(/You can keep editing/)
+  expect(screen.getByDisplayValue('Keep this draft')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button',{name:'Save document'}).disabled).toBe(true)
+  connection='denied'
+  await client.invalidateQueries({queryKey:['organizations','recipient',org]})
+  await waitFor(()=>expect(screen.queryByLabelText('Content')).toBeNull())
 })
 
 it('saves a named lane, grouped label and an opt-in rule as one owner change',async()=>{
@@ -496,10 +594,14 @@ it('searches accessible work and opens a document directly from its title',async
   const org=crypto.randomUUID(),doc=crypto.randomUUID()
   const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
   vi.stubGlobal('fetch',async(path:string)=>{
-    const data=path.endsWith('/documents')?[{id:doc,title:'Release guide'}]:
+    if(path.endsWith('/overview'))throw new Error('Search should not load the full workspace overview')
+    const data=path.endsWith('/search')?{
+      documents:[{id:doc,title:'Release guide',excerpt:''}],descriptions:[],comments:[],
+      projects:[{id:org,title:'Release planning'}],
+      work:[{id:crypto.randomUUID(),projectId:org,kind:'ticket',title:'Release notes',issueKey:null}],
+    }:path.endsWith('/documents')?[{id:doc,title:'Release guide'}]:
       path.endsWith(doc)?{id:doc,title:'Release guide',body:'Read the checklist',revision:1}:
       path.endsWith('/projects')?[{id:org,name:'Release planning'}]:
-      path.endsWith('/overview')?[{id:crypto.randomUUID(),kind:'ticket',title:'Release notes',status:'done',project:'Studio',priority:'low',projectId:org}]:
       path.endsWith(org)?workspace:[workspace]
     return Response.json({data})
   })
@@ -674,4 +776,130 @@ it('previews the destination team and submits the expected route to the source',
   expect(screen.getByText(/entire issue/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'Route to Support'}))
   await waitFor(()=>expect(writes).toEqual([['/api/v1/organizations/'+org+'/projects/'+org+'/items',expect.objectContaining({expectedTeam:destination})]]))
+})
+
+it('separates workspace navigation from administration and recovers from an unavailable project',async()=>{
+  const org=crypto.randomUUID(),team=crypto.randomUUID(),missing=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    const data=path.endsWith('/projects')?[
+      {id:org,name:'General',status:'todo'},{id:team,name:'Engineering',status:'todo',team:true}
+    ]:path.endsWith('/projects/'+team)?{team:true,items:[],members:[]}:
+      path.endsWith(org)?workspace:[workspace]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?project='+missing+'&issue='+missing]}>
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+    </QueryClientProvider>
+  </MemoryRouter>)
+  await screen.findByText('This team or project is unavailable.')
+  expect(screen.getByRole('link',{name:'Projects'}).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByText('Workspace settings').closest('details')?.open).toBe(false)
+  expect(screen.getByRole('option',{name:'Engineering'}).closest('optgroup')?.getAttribute('label')).toBe('Teams')
+  expect(screen.getByRole('option',{name:'General'}).closest('optgroup')?.getAttribute('label')).toBe('Projects')
+  fireEvent.change(screen.getByLabelText('Team or project'),{target:{value:team}})
+  await screen.findByRole('button',{name:'New issue'})
+  expect(screen.queryByText('This team or project is unavailable.')).toBeNull()
+  fireEvent.click(screen.getByRole('link',{name:'Search'}))
+  await screen.findByLabelText('Find work across projects')
+  expect(screen.getByRole('navigation',{name:'Workspace work'}).querySelector('[aria-current="page"]')?.textContent).toBe('Search')
+})
+
+it('guides owners from an empty project to the composer and focuses the invitation form',async()=>{
+  const org=crypto.randomUUID()
+  const workspace={id:org,name:'First workspace',ownerId:'recipient',people:[],invitations:[]}
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    const data=path.endsWith('/projects')?[{id:org,name:'General',status:'todo'}]:
+      path.endsWith('/projects/'+org)?{items:[],members:[]}:
+      path.endsWith('/teams')||path.endsWith('/spaces')?[]:
+      path.endsWith(org)?workspace:[workspace]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org]}>
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+    </QueryClientProvider>
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'Create your first issue'}))
+  expect(document.activeElement).toBe(screen.getByPlaceholderText('New ticket title'))
+  fireEvent.click(screen.getByRole('button',{name:'Hide form'}))
+  fireEvent.click(screen.getByRole('link',{name:'Invite a teammate'}))
+  const invite=await screen.findByLabelText('Invite by verified email')
+  await waitFor(()=>expect(document.activeElement).toBe(invite))
+  fireEvent.click(screen.getByRole('link',{name:'Projects'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Dismiss guide'}))
+  expect(screen.queryByRole('heading',{name:'Get started'})).toBeNull()
+  fireEvent.click(screen.getByRole('link',{name:'Search'}))
+  fireEvent.click(screen.getByRole('link',{name:'Projects'}))
+  await screen.findByRole('button',{name:'New issue'})
+  expect(screen.queryByRole('heading',{name:'Get started'})).toBeNull()
+})
+
+it('opens the current saved view from the workspace directory and can exit it',async()=>{
+  const org=crypto.randomUUID(),view=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const calls:string[]=[]
+  const writes:unknown[]=[]
+  vi.stubGlobal('confirm',()=>true)
+  vi.stubGlobal('fetch',async(path:string,init?:RequestInit)=>{
+    if(init?.method==='PATCH')writes.push(JSON.parse(String(init.body)))
+    calls.push(path)
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    const data=path.endsWith('/views/'+view)?{id:view,name:writes.length?'Updated view':'Current urgent view',revision:writes.length?2:1,layout:{
+      version:1,board:true,grouped:false,filters:{search:'',kind:'ticket',label:'',priority:'high',
+        status:'',assignee:'',sprint:'',epic:'',sort:'Title'},
+    }}:path.endsWith('/views')?{items:[{id:view,name:'Urgent',projectId:org,project:'General'}],next:null}:
+      path.endsWith('/projects')?[{id:org,name:'General',status:'todo'}]:
+      path.endsWith('/projects/'+org)?{items:[],members:[]}:
+      path.endsWith(org)?workspace:[workspace]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=Views']}>
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+    </QueryClientProvider>
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('link',{name:/Urgent.*General/}))
+  await screen.findByRole('heading',{name:'Current urgent view'})
+  expect((await screen.findByRole('button',{name:'Board'})).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.change(screen.getByLabelText('Shared view name'),{target:{value:'Updated view'}})
+  fireEvent.click(screen.getByRole('button',{name:'Update shared view'}))
+  await screen.findByRole('heading',{name:'Updated view'})
+  expect(writes).toEqual([expect.objectContaining({name:'Updated view',revision:1,layout:expect.objectContaining({board:true})})])
+  expect(calls.some(path=>path.endsWith('/overview'))).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:'Exit shared view'}))
+  await screen.findByRole('button',{name:'New issue'})
+  expect(screen.queryByRole('heading',{name:'Current urgent view'})).toBeNull()
+})
+
+it('advances the shared-view cursor and resets it when the search changes',async()=>{
+  const org=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const cursor={id:crypto.randomUUID(),name:'Alpha',project:'General',projectId:org}
+  const requests:URLSearchParams[]=[]
+  vi.stubGlobal('fetch',async(path:string)=>{
+    const url=new URL(path,'http://localhost')
+    if(url.pathname.endsWith('/logo'))return new Response(null,{status:204})
+    if(url.pathname.endsWith('/views')){
+      requests.push(url.searchParams)
+      const defaultPage=!url.searchParams.has('after')&&!url.searchParams.has('search')
+      return Response.json({data:{items:[defaultPage?cursor:{...cursor,name:'Beta'}],next:defaultPage?cursor:null}})
+    }
+    return Response.json({data:path.endsWith(org)?workspace:[workspace]})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=Views']}>
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+    </QueryClientProvider>
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'Next'}))
+  await screen.findByText('Page 2')
+  await screen.findByRole('link',{name:/Beta/})
+  expect(requests.at(-1)?.get('after')).toBe(JSON.stringify(cursor))
+  fireEvent.change(screen.getByRole('searchbox',{name:'Find work across projects'}),{target:{value:'Beta'}})
+  await waitFor(()=>expect(requests.at(-1)?.get('search')).toBe('Beta'))
+  expect(requests.at(-1)?.has('after')).toBe(false)
 })

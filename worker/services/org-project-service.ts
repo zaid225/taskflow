@@ -1,14 +1,16 @@
+import type { InitiativeDirectory, InitiativeDirectoryQuery } from '../../shared/schemas/project-record'
+import type { ViewUpdate, WorkspaceViewsQuery } from '../../shared/schemas/project-view'
 import type { ScheduleInput } from '../../shared/schemas/schedules'
 import { completionBlocked, validRelations, extraStatus } from '../../shared/schemas/issue-workflow'
 import { matchRoute, matchingRule, type DocumentInput, type WorkflowSettings } from '../../shared/schemas/workspace-tools'
 import type { TeamAction, WorkspaceSettings } from '../../shared/schemas/organizations'
 import type {orgProjectRepository} from '../repositories/org-project-repository'
 import type {organizationRepository} from '../repositories/organization-repository'
-import type {IssuePageQuery,BulkIssues,OrgProject,Rollover,WorkItem,WorkChange,CommentInput} from '../../shared/schemas/project-work'
+import type {CommentReaction,IssuePageQuery,BulkIssues,OrgProject,Rollover,WorkItem,WorkChange,CommentInput,PlanningDateChange} from '../../shared/schemas/project-work'
 import type {TaskStatus} from '../../shared/schemas/tasks'
 import {RequestError} from '../lib/api-error'
 
-export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, directory:ReturnType<typeof organizationRepository>, actor:string, org:string) {
+export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, directory:ReturnType<typeof organizationRepository>, actor:string, org:string, cycleHistoryEnabled=false, cycleCommitmentsEnabled=false, cycleTimelineEnabled=false) {
   const missing=()=>new RequestError(404,'NOT_FOUND','Project or work item unavailable.')
   const conflict=()=>new RequestError(409,'CONFLICT','The creation request conflicts with an existing record.')
   async function access(id?:string, ownerOnly=false) {
@@ -84,6 +86,33 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       await repo.lock()
       await authorize(id,true)
       if(!(await repo.schedules.remove(id,key)).length)throw missing()
+    },
+    async workspaceViews(filters:WorkspaceViewsQuery){
+      await access()
+      if(!repo.teamsEnabled)return null
+      const rows=await repo.workspaceViews(filters)
+      const {limit}=filters
+      return {items:rows.slice(0,limit),next:rows.length>limit?rows[limit-1]:null}
+    },
+    async sharedView(project:string,id:string,editable=false){
+      if(!repo.teamsEnabled)throw missing()
+      await access(project)
+      const view=await repo.sharedView(project,id,editable)
+      if(!view)throw missing()
+      return view
+    },
+    async updateView(project:string,id:string,input:ViewUpdate){
+      if(!repo.teamsEnabled)throw missing()
+      await repo.lock()
+      await access(project,true)
+      const revision=await repo.viewRevision(project,id)
+      if(revision===undefined)throw missing()
+      if(revision!==input.revision)throw stale()
+      if(await repo.viewNameTaken(project,id,input.name))
+        throw new RequestError(409,'VIEW_NAME','Choose another view name.')
+      const [saved]=await repo.updateView(project,id,input)
+      if(!saved)throw stale()
+      return saved
     },
     async publish(project:string,input:Omit<import('../../shared/schemas/project-view').ProjectView,'id'>){
       if(!repo.teamsEnabled)throw missing()
@@ -166,6 +195,17 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       await access(id)
       return repo.records(id)
     },
+    async workspaceInitiatives(input:InitiativeDirectoryQuery):Promise<InitiativeDirectory>{
+      await access()
+      if(!repo.teamsEnabled)throw missing()
+      const rows=await repo.workspaceInitiatives(input)
+      const page=rows.slice(0,input.limit)
+      const last=page[page.length-1]
+      return {
+        items:page,
+        next:rows.length>input.limit&&last?(last.date??'9999-12-31')+':'+last.id:null,
+      }
+    },
     async saveRecord(id:string,input:import('../../shared/schemas/project-record').ProjectRecord){
       if(!repo.teamsEnabled)throw missing()
       await repo.lock()
@@ -176,9 +216,9 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       if(input.tickets.some(ticket=>!issues.has(ticket)))throw missing()
       if(!(await repo.saveRecord(id,input)).length)throw stale()
     },
-    async search(text:string){
+    async search(input:import('../../shared/schemas/workspace-tools').ContentSearchInput){
       await access()
-      return repo.search(text)
+      return repo.search(input)
     },
     async documents(){await access(); return repo.documents()},
     async document(id:string){
@@ -234,10 +274,23 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       if(ids.some(id=>!visible.has(id))) throw missing()
       await repo.markRead(actor,ids)
     },
-    async comments(id:string,item:string) {
+    async comments(id:string,item:string,includeReactions=false) {
       await access(id)
       if (!await repo.item(id,item)) throw missing()
-      return repo.comments(item)
+      const comments=await repo.comments(item)
+      if(!includeReactions||!comments.length)return comments
+      const byComment=new Map<string,{reaction:string;count:number;selected:boolean}[]>()
+      for(const {commentId,...reaction} of await repo.commentReactions(item,actor)){
+        const group=byComment.get(commentId)??[]
+        group.push(reaction)
+        byComment.set(commentId,group)
+      }
+      return comments.map(comment=>({...comment,reactions:byComment.get(comment.id)??[]}))
+    },
+    async react(id:string,item:string,comment:string,input:CommentReaction) {
+      await access(id)
+      if(!await repo.item(id,item)||!await repo.comment(item,comment))throw missing()
+      await repo.setReaction(comment,actor,input)
     },
     async post(id:string,item:string,input:CommentInput) {
       await repo.lock()
@@ -263,7 +316,10 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
     },
     async planning(id: string) {
       await access(id)
-      return { repository: await repo.repository(id), tickets: await repo.plans(id) }
+      return { repository: await repo.repository(id), tickets: await repo.plans(id),
+        ...(cycleHistoryEnabled?{cycleHistory:await repo.cycleHistory(id)}:{}),
+        ...(cycleCommitmentsEnabled?{cycleScopes:await repo.activeCycleScopes(id)}:{}),
+        ...(cycleTimelineEnabled?{cycleTimeline:await repo.cycleTimeline(id)}:{}) }
     },
     async connect(id: string, repository: string | null) {
       await repo.lock()
@@ -287,24 +343,49 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
       await access(id)
       const items=await repo.items(id)
       const destination=items.find(i=>i.id===target && i.kind==='sprint')
-      if(!destination || !items.some(i=>i.id===source && i.kind==='sprint')) throw missing()
-      const eligible=new Set(items.filter(i=>i.kind==='ticket' && i.sprint===source && i.status!=='done'&&i.status!=='cancelled').map(i=>i.id))
-      if(destination.status==='done'||destination.status==='cancelled' || tickets.some(ticket=>!eligible.has(ticket))) throw stale()
+      const cycle=items.find(i=>i.id===source && i.kind==='sprint')
+      if(!destination||!cycle)throw missing()
+      const assigned=items.filter(i=>i.kind==='ticket'&&i.sprint===source)
+      const eligible=new Set(assigned.filter(i=>i.status!=='done'&&i.status!=='cancelled').map(i=>i.id))
+      if(destination.status==='done'||destination.status==='cancelled'||tickets.some(ticket=>!eligible.has(ticket)))throw stale()
       if(closeRevision){
-        const cycle=items.find(i=>i.id===source)!
         if(cycle.status==='done'||cycle.status==='cancelled'||eligible.size!==tickets.length||
           !(await repo.updateItem(id,source,{revision:closeRevision,status:'done'})).length)throw stale()
       }
-      const moved=await repo.rollover(id,source,target,tickets)
-      if(moved.length!==tickets.length) throw stale()
+      if(tickets.length){
+        const moved=await repo.rollover(id,source,target,tickets)
+        if(moved.length!==tickets.length)throw stale()
+        if(cycleTimelineEnabled)await repo.recordScopeChange(id,tickets,source,target,true)
+      }
+      if(closeRevision&&cycleHistoryEnabled){
+        const completed=assigned.filter(i=>i.status==='done')
+        const cancelled=assigned.filter(i=>i.status==='cancelled')
+        const points=(rows:WorkItem[])=>rows.reduce((sum,item)=>sum+(item.points??0),0)
+        const baseline=cycleCommitmentsEnabled?await repo.cycleCommitment(id,source):undefined
+        const original=new Set(baseline?.tickets)
+        const current=new Set(assigned.map(item=>item.id))
+        const scope=baseline?{committed:original.size,committedPoints:baseline.points,
+          added:[...current].filter(ticket=>!original.has(ticket)).length,
+          removed:[...original].filter(ticket=>!current.has(ticket)).length}:undefined
+        await repo.recordCycle({projectId:id,source,target,summary:{
+          title:cycle.title,targetTitle:destination.title,
+          completed:completed.length,moved:tickets.length,cancelled:cancelled.length,
+          completedPoints:points(completed),movedPoints:points(assigned.filter(i=>eligible.has(i.id))),
+          cancelledPoints:points(cancelled),scope,
+        }})
+      }
     },
     async assign(id: string, ticket: string, field: 'sprint' | 'epic', target: string | null) {
       await repo.lock()
       await access(id)
       const items = await repo.items(id)
-      if (!items.some(i => i.id === ticket && i.kind === 'ticket')) throw missing()
+      const current=items.find(i=>i.id===ticket&&i.kind==='ticket')
+      if(!current)throw missing()
       if (target && !items.some(i => i.id === target && i.kind === field)) throw missing()
       await repo.assign(id, ticket, field, target)
+      const previous=current.sprint??null
+      if(cycleTimelineEnabled&&field==='sprint'&&previous!==target)
+        await repo.recordScopeChange(id,[ticket],previous,target,false)
     },
     async importIssue(id: string, repository: string, number: number, title: string) {
       await repo.lock()
@@ -409,6 +490,14 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
         throw new RequestError(409,'STALE_BATCH','A ticket changed or is unavailable. Review the selection and try again.')
       if('status' in change && change.status==='done')await checkCompletion(id,input.items.map(i=>i.id))
     },
+    async reschedule(id:string,item:string,input:PlanningDateChange){
+      await repo.lock()
+      await access(id)
+      const [current]=await repo.items(id,item)
+      if(!current||current.kind==='ticket')throw missing()
+      if(!(await repo.reschedule(id,item,input)).length)
+        throw new RequestError(409,'STALE_ITEM','This item changed. Review the current dates before saving.')
+    },
     async updateItem(id: string, item: string, change: WorkChange) {
       await repo.lock()
       await access(id)
@@ -434,10 +523,13 @@ export function orgProjectService(repo:ReturnType<typeof orgProjectRepository>, 
         await repo.assignProject(item,target??null)
         change=fields
       }
+      const starting=cycleCommitmentsEnabled&&change.status==='in_progress'
+        ? (await repo.items(id,item))[0]:undefined
       if (!(await repo.updateItem(id,item,change)).length) {
         if (!(await repo.items(id)).some(row => row.id === item)) throw missing()
         throw new RequestError(409,'STALE_ITEM','This item changed. Reopen it to review the latest version.')
       }
+      if(starting?.kind==='sprint'&&starting.status==='todo')await repo.captureCycle(id,item)
       if(change.status==='done')await checkCompletion(id,[item])
     },
   }

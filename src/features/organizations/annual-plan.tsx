@@ -2,7 +2,7 @@ import { downloadInvoices } from './invoice-export'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { ExternalLink, RefreshCw } from 'lucide-react'
+import { Check, ExternalLink, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { annualCycles, annualPaise, type BillingInvoice, type BillingView } from '../../../shared/schemas/billing'
 import { useOrganizationApi } from './use-workspaces'
@@ -35,23 +35,35 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
   const busy=mutate.isPending || query.isFetching
   const canStart=data && !data.report && ['free','expired','completed','cancelled'].includes(data.status)
   const price='₹'+annualPaise/100
-  return <section className="space-y-4 rounded-xl border bg-card p-5 text-sm">
-    <header className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-lg font-semibold">Plan &amp; billing</h2>
+  return <section className="space-y-6 rounded-xl border bg-card p-4 text-sm sm:p-6">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight">Plan &amp; billing</h2>
+        <p className="mt-1 text-muted-foreground">Review pricing and manage your workspace subscription.</p>
+      </div>
       <Button size="sm" variant="outline" disabled={busy} onClick={()=>{mutate.reset();setConfirm(null);void query.refetch();void cache.invalidateQueries({queryKey:['invoices',userId,org]})}}><RefreshCw/>Check status</Button>
     </header>
     <div className="grid gap-3 sm:grid-cols-2">
-      <div className="space-y-2 rounded-xl border p-4">
-        <h3 className="font-medium">Free</h3>
-        <p className="text-2xl font-semibold">₹0</p>
-        <p className="text-muted-foreground">Manage projects, plan sprints and discuss issues with your team.</p>
+      <div className="space-y-3 rounded-xl border p-4">
+        <h3 className="font-medium">Free {data?.status==='free' && <span className="ml-2 text-xs text-muted-foreground">Current plan</span>}</h3>
+        <p className="text-3xl font-semibold tabular-nums">₹0</p>
+        <p className="flex items-start gap-2 text-muted-foreground"><Check className="size-4 shrink-0 text-primary" aria-hidden="true"/> Projects, issues, sprints and discussions</p>
       </div>
-      <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-4">
-        <h3 className="font-medium text-primary">Pro {data?.report && '· Current plan'}</h3>
-        <p><strong className="text-2xl">{price}</strong> / year per organization</p>
-        <p className="text-muted-foreground">₹1 a month, billed annually. Owners also get a report on completion, unassigned tickets and remaining points.</p>
+      <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+        <h3 className="font-medium">Pro {data?.report && <span className="ml-2 text-xs text-muted-foreground">Current plan</span>}</h3>
+        <p><strong className="text-3xl font-semibold tabular-nums">{price}</strong> <span className="text-muted-foreground">/ workspace / year</span></p>
+        <p className="flex items-start gap-2 text-muted-foreground"><Check className="size-4 shrink-0 text-primary" aria-hidden="true"/> Everything in Free, plus the owner’s project health report</p>
+        {!confirm && canStart && data.mode!=='disabled' && <Button disabled={busy} onClick={()=>{mutate.reset();setConfirm('subscribe')}}>Review subscription</Button>}
       </div>
     </div>
+    <details className="rounded-lg border px-4 py-3">
+      <summary className="control-focus cursor-pointer rounded-sm font-medium">Upcoming plans</summary>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div><dt className="font-medium">Basic</dt><dd className="text-muted-foreground">$60 per seat/year target</dd></div>
+        <div><dt className="font-medium">Business</dt><dd className="text-muted-foreground">$96 per seat/year target</dd></div>
+      </dl>
+      <p className="mt-3 text-muted-foreground">Pricing previews. Checkout opens after INR prices are set.</p>
+    </details>
     {query.isPending && <p role="status">Checking subscription…</p>}
     {query.isError && <p role="alert">{query.error.message}</p>}
     {mutate.isError && <p role="alert">{mutate.error.message}</p>}
@@ -67,16 +79,21 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
       {waiting && <p role="status">Checking for payment for up to two minutes. Use Check status later if needed.</p>}
       {data.status==='authenticated' && <p>Authorization received. Waiting for the first paid cycle.</p>}
       {['paused','pending','halted'].includes(data.status) && <p>Check your Razorpay payment notifications or contact the billing administrator.</p>}
-      {!confirm && canStart && <Button disabled={busy} onClick={()=>setConfirm('subscribe')}>Review subscription</Button>}
-      {!confirm && data.status==='active' && !data.stopping && <Button disabled={busy} variant="outline" onClick={()=>setConfirm('cancel')}>Stop renewal</Button>}
-      {confirm && <div className="space-y-3 rounded-lg border p-4">
-        <p>{confirm==='subscribe' ? 'Authorize '+price+' annually for up to '+annualCycles+' payments. Stop renewal here before the next charge. Payment details stay with Razorpay.' :
-          'Stop future charges at the end of this billing period? Your projects and issues will stay available.'}</p>
+      {!confirm && data.status==='active' && !data.stopping && <Button disabled={busy} variant="outline" onClick={()=>{mutate.reset();setConfirm('cancel')}}>Stop renewal</Button>}
+      {confirm && <section aria-labelledby="billing-review-title" className="space-y-3 rounded-xl border p-4">
+        <h3 id="billing-review-title" className="font-semibold">{confirm==='subscribe'?'Review annual subscription':'Review cancellation'}</h3>
+        {confirm==='subscribe' ? <>
+          <div className="flex flex-wrap justify-between gap-2 border-b pb-3">
+            <span>Pro · Annual workspace subscription</span>
+            <strong className="tabular-nums">{price} / year</strong>
+          </div>
+          <p>Authorize {price} annually for up to {annualCycles} payments. Stop renewal here before the next charge. Payment details stay with Razorpay.</p>
+        </> : <p>Stop future charges at the end of this billing period? Your projects and issues will stay available.</p>}
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy} onClick={()=>mutate.mutate(confirm)}>{mutate.isPending?'Please wait…':confirm==='subscribe'?'Create checkout':'Confirm stop renewal'}</Button>
           <Button variant="ghost" disabled={busy} onClick={()=>setConfirm(null)}>Go back</Button>
         </div>
-      </div>}
+      </section>}
       {data.status!=='free' && <InvoiceHistory key={data.status} org={org} userId={userId}/>}
       {data.report && <section className="space-y-3 border-t pt-4">
         <h3 className="font-semibold">Project health</h3>

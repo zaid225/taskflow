@@ -131,7 +131,7 @@ it('reviews a deterministic proposal, confirms replacement, records approval, an
 
 it('requires per-request consent and cancels planning without touching the canvas or task API', async () => {
   const requests = vi.fn(async (path: string, options: RequestInit) => {
-    if (path.endsWith('/status')) return Response.json({ data: { available: true } })
+    if (path.endsWith('/status')) return Response.json({ data: { available: true, model: 'google/gemini-2.5-flash-lite' } })
     if (!path.endsWith('/plan')) throw Error('Unexpected endpoint')
     return new Promise<Response>((_resolve, reject) => options.signal?.addEventListener('abort', () => reject(Error('Cancelled')), { once: true }))
   })
@@ -139,8 +139,8 @@ it('requires per-request consent and cancels planning without touching the canva
   mount()
   fireEvent.click(screen.getByText('AI Planning Studio', { selector: 'summary' }))
   const studio = within(await screen.findByRole('region', { name: 'AI Planning Studio' }))
-  if (!studio.queryByText('Local AI provider available')) fireEvent.click(studio.getByRole('button', { name: 'Check provider' }))
-  await studio.findByText('Local AI provider available')
+  if (!studio.queryByText('OpenRouter · google/gemini-2.5-flash-lite')) fireEvent.click(studio.getByRole('button', { name: 'Check provider' }))
+  await studio.findByText('OpenRouter · google/gemini-2.5-flash-lite')
   fireEvent.change(studio.getByLabelText('Project or feature description'), { target: { value: 'Build a useful planner.' } })
   expect((studio.getByRole('button', { name: 'Generate Workflow' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.click(studio.getByRole('checkbox', { name: /potentially billable request/ }))
