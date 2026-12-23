@@ -7,6 +7,19 @@ import { Button } from '@/components/ui/button'
 import { annualCycles, annualPaise, type BillingInvoice, type BillingView } from '../../../shared/schemas/billing'
 import { useOrganizationApi } from './use-workspaces'
 
+const subscriptionStatus: Readonly<Record<string, string>> = {
+  free: 'Free plan',
+  created: 'Awaiting checkout',
+  authenticated: 'Awaiting first payment',
+  active: 'Active',
+  pending: 'Payment pending',
+  halted: 'Payments stopped',
+  paused: 'Paused',
+  expired: 'Expired',
+  cancelled: 'Cancelled',
+  completed: 'Completed',
+}
+
 export function AnnualPlan({org,userId}:{org:string;userId:string}) {
   const api=useOrganizationApi()
   const path='/'+org+'/billing'
@@ -34,7 +47,7 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
   },[waiting,refetch])
   const busy=mutate.isPending || query.isFetching
   const canStart=data && !data.report && ['free','expired','completed','cancelled'].includes(data.status)
-  const price='₹'+annualPaise/100
+  const price=(annualPaise/100).toLocaleString('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2,minimumFractionDigits:0})
   return <section className="space-y-6 rounded-xl border bg-card p-4 text-sm sm:p-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -43,9 +56,16 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
       </div>
       <Button size="sm" variant="outline" disabled={busy} onClick={()=>{mutate.reset();setConfirm(null);void query.refetch();void cache.invalidateQueries({queryKey:['invoices',userId,org]})}}><RefreshCw/>Check status</Button>
     </header>
+    {data && (data.mode==='disabled'
+      ? <p role="status" className="rounded-lg bg-muted p-3">Checkout is unavailable. Your free workspace remains available.</p>
+      : <div className="space-y-2">
+        {data.mode==='test' && <p className="rounded-lg bg-muted p-3 font-medium">Test mode · Use Razorpay test payment details only.</p>}
+        <p role="status" className="font-medium">{subscriptionStatus[data.status] ?? 'Status unavailable'}{data.stopping && ' · Renewal stopped'}</p>
+        {data.end && <p className="text-muted-foreground">Current period ends {date(data.end)}.</p>}
+      </div>)}
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-3 rounded-xl border p-4">
-        <h3 className="font-medium">Free {data?.status==='free' && <span className="ml-2 text-xs text-muted-foreground">Current plan</span>}</h3>
+        <h3 className="font-medium">Free {data && !data.report && <span className="ml-2 text-xs text-muted-foreground">Current access</span>}</h3>
         <p className="text-3xl font-semibold tabular-nums">₹0</p>
         <p className="flex items-start gap-2 text-muted-foreground"><Check className="size-4 shrink-0 text-primary" aria-hidden="true"/> Projects, issues, sprints and discussions</p>
       </div>
@@ -56,28 +76,18 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
         {!confirm && canStart && data.mode!=='disabled' && <Button disabled={busy} onClick={()=>{mutate.reset();setConfirm('subscribe')}}>Review subscription</Button>}
       </div>
     </div>
-    <details className="rounded-lg border px-4 py-3">
-      <summary className="control-focus cursor-pointer rounded-sm font-medium">Upcoming plans</summary>
-      <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-        <div><dt className="font-medium">Basic</dt><dd className="text-muted-foreground">$60 per seat/year target</dd></div>
-        <div><dt className="font-medium">Business</dt><dd className="text-muted-foreground">$96 per seat/year target</dd></div>
-      </dl>
-      <p className="mt-3 text-muted-foreground">Pricing previews. Checkout opens after INR prices are set.</p>
-    </details>
     {query.isPending && <p role="status">Checking subscription…</p>}
     {query.isError && <p role="alert">{query.error.message}</p>}
     {mutate.isError && <p role="alert">{mutate.error.message}</p>}
-    {data && (data.mode==='disabled' ? <p>Checkout is not configured. You can keep using the free workspace.</p> : <>
-      {data.mode==='test' && <p className="rounded-lg bg-muted p-3 font-medium">Test mode · Use Razorpay test payment details only.</p>}
-      <p role="status">Subscription status · {data.status}{data.stopping && ' · Renewal stopped'}</p>
-      {data.end && <p>Current period ends {new Date(data.end*1000).toLocaleDateString()}.</p>}
-      {data.checkout && <>
-        <Button asChild><a onClick={()=>setWatching(true)} href={data.checkout} target="_blank" rel="noopener noreferrer">Continue on Razorpay <ExternalLink/></a></Button>
-        <p>Return here after checkout. Access starts after payment verification.</p>
-      </>}
+    {data && data.mode!=='disabled' && <>
+      {data.checkout && <section aria-labelledby="payment-title" className="space-y-3 rounded-xl border p-4">
+        <h3 id="payment-title" className="font-semibold">Complete payment</h3>
+        <p className="text-muted-foreground">Pay {price} per year on Razorpay. Return here after checkout to verify your payment.</p>
+        <Button asChild className="w-full sm:w-auto"><a onClick={()=>setWatching(true)} href={data.checkout} target="_blank" rel="noopener noreferrer">Continue on Razorpay <ExternalLink aria-hidden="true"/><span className="sr-only"> (opens in a new tab)</span></a></Button>
+        {waiting && <p role="status">Checking for payment for up to two minutes. Use Check status later if needed.</p>}
+      </section>}
       {data.status==='created' && !data.checkout && <p>Checkout link unavailable. Check status before retrying.</p>}
-      {waiting && <p role="status">Checking for payment for up to two minutes. Use Check status later if needed.</p>}
-      {data.status==='authenticated' && <p>Authorization received. Waiting for the first paid cycle.</p>}
+      {data.status==='authenticated' && <p role="status">{waiting?'Checking for payment for up to two minutes. Use Check status later if needed.':'Authorization received. Check status after the first payment.'}</p>}
       {['paused','pending','halted'].includes(data.status) && <p>Check your Razorpay payment notifications or contact the billing administrator.</p>}
       {!confirm && data.status==='active' && !data.stopping && <Button disabled={busy} variant="outline" onClick={()=>{mutate.reset();setConfirm('cancel')}}>Stop renewal</Button>}
       {confirm && <section aria-labelledby="billing-review-title" className="space-y-3 rounded-xl border p-4">
@@ -104,7 +114,15 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
           <span>{row.completed}/{row.tickets} done · {row.unassigned} unassigned · {row.openPoints} open points</span>
         </Link>)}
       </section>}
-    </>)}
+    </>}
+    <details className="rounded-lg border px-4 py-3">
+      <summary className="control-focus cursor-pointer rounded-sm font-medium">Upcoming plans</summary>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div><dt className="font-medium">Basic</dt><dd className="text-muted-foreground">$60 per seat/year target</dd></div>
+        <div><dt className="font-medium">Business</dt><dd className="text-muted-foreground">$96 per seat/year target</dd></div>
+      </dl>
+      <p className="mt-3 text-muted-foreground">Pricing previews. Checkout opens after INR prices are set.</p>
+    </details>
   </section>
 }
 

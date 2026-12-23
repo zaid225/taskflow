@@ -37,7 +37,7 @@ For webhook reconciliation, configure the Razorpay subscription webhook at `/api
 
 ## Checkout flow and capacity
 
-The billing page displays current plan and renewal status, an order review, a deliberate checkout creation step, and the hosted Razorpay link. The ₹12 plan is per workspace. The reviewed price, annual interval and maximum number of charges appear before the owner consents. Basic and Business previews use USD targets without buy buttons while fixed INR prices are pending.
+The billing page shows current access and the subscription state separately. The ₹12 plan is per workspace. The reviewed price, annual interval and maximum number of charges appear before the owner consents. Once a checkout link is ready, a dedicated payment section shows the INR total and opens Razorpay in a new tab. Basic and Business previews use USD targets without buy buttons while fixed INR prices are pending.
 
 The Cloudflare Worker is the request entry point. It verifies the Clerk session and organization ownership. PostgreSQL commits the unique workspace-and-mode reservation before the Worker calls Razorpay. A second request reuses the saved link or waits for the reservation to resolve. A provider timeout leaves the reservation in place for merchant reconciliation. The owner’s return to TaskFlow triggers bounded status polling. The Worker reads Razorpay before granting paid access, and signed webhooks can record status receipts independently.
 
