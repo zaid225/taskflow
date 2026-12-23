@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import OrganizationsPage from './organizations-page'
@@ -184,6 +184,51 @@ it('opens a shared issue link, saves a revision and restores a device-local boar
   expect(screen.getByDisplayValue('Assignee')).toBeTruthy()
   expect(screen.getByText('Board').getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByDisplayValue('release')).toBeTruthy()
+})
+
+it('moves a board ticket before the save returns and releases the board before refresh finishes',async()=>{
+  const org=crypto.randomUUID(),id=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const project={id:org,name:'General',status:'todo'}
+  const item={id,kind:'ticket',title:'Speed up preview',status:'todo',priority:'medium',revision:1,labels:[]}
+  const updates:unknown[]=[]
+  const responses:((value:Response)=>void)[]=[]
+  let refreshing=false
+  let finishRefresh:((value:Response)=>void)|undefined
+  vi.stubGlobal('fetch',async(path:string,init:RequestInit)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    if(path.endsWith('/items/'+id) && init.method==='PATCH'){
+      updates.push(JSON.parse(String(init.body)))
+      return new Promise<Response>(resolve=>responses.push(resolve))
+    }
+    if(path.endsWith('/projects/'+org)&&refreshing)
+      return new Promise<Response>(resolve=>{finishRefresh=resolve})
+    const data=path.endsWith('/projects')?[project]:
+      path.endsWith('/projects/'+org)?{items:[item],members:[]}:
+      path.endsWith(org)?workspace:[workspace]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?project='+org+'&board=1']}><QueryClientProvider client={new QueryClient()}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  function lane(name:RegExp){
+    return within(screen.getByRole('heading',{name}).closest('section')!)
+  }
+  const field='Status for '+item.title
+  fireEvent.change(await screen.findByLabelText(field),{target:{value:'in_progress'}})
+  await waitFor(()=>expect(lane(/In Progress/).getByText(item.title)).toBeTruthy())
+  expect(updates).toEqual([{status:'in_progress',revision:1}])
+  refreshing=true
+  await act(async()=>responses[0](new Response(null,{status:204})))
+  await waitFor(()=>expect(finishRefresh).toBeDefined())
+  await waitFor(()=>expect(screen.getByLabelText<HTMLSelectElement>(field).disabled).toBe(false))
+  fireEvent.change(screen.getByLabelText(field),{target:{value:'done'}})
+  await waitFor(()=>expect(lane(/Done/).getByText(item.title)).toBeTruthy())
+  expect(updates).toEqual([{status:'in_progress',revision:1},{status:'done',revision:2}])
+  await act(async()=>responses[1](Response.json({error:{message:'The ticket changed. Please retry.'}},{status:409})))
+  expect((await screen.findByRole('alert')).textContent).toBe('The ticket changed. Please retry.')
+  expect(lane(/In Progress/).getByText(item.title)).toBeTruthy()
+  finishRefresh?.(Response.json({data:{items:[{...item,status:'in_progress',revision:2}],members:[]}}))
 })
 
 it('keeps creation compact, preserves a hidden draft and submits it once',async()=>{

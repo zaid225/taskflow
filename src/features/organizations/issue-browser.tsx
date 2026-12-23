@@ -8,7 +8,7 @@ import { IssueSelection, type Selection } from './issue-selection'
 import type { BulkIssues } from '../../../shared/schemas/project-work'
 import { hierarchy, reference } from './issue-tools'
 import { useEffect, useState, type KeyboardEvent } from 'react'
-import { DragDropProvider, useDraggable, useDroppable } from '@dnd-kit/react'
+import { DragDropProvider, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/react'
 import { LabelDot } from './workspace-directory'
 import { usePreference } from './use-inbox'
 import { z } from 'zod'
@@ -82,8 +82,8 @@ function IssueRow({lanes,triage,self,project,apply,favorites,favorite,tree,selec
     toggleMenu(true)
   }} style={depth?{paddingInlineStart:8+Math.min(depth,4)*14}:undefined} className={'flex flex-wrap items-center gap-2 bg-card px-2 hover:bg-muted/70 '+(board?'rounded-xl border py-3 shadow-sm ':'py-1.5 ')+(isDragging?'opacity-60 ring-2 ring-ring':'')}>
     {item.kind==='ticket' && <input type="checkbox" className="size-4 shrink-0 cursor-pointer accent-primary" aria-label={'Select '+item.title}
-      checked={selection.checked.has(item.id)} onChange={()=>selection.toggle(item)}/>}
-    {board && <Button ref={handleRef} size="icon-sm" variant="ghost" className="touch-none cursor-grab" aria-label={'Drag '+item.title}><GripVertical/></Button>}
+      checked={selection.checked.has(item.id)} disabled={busy} onChange={()=>selection.toggle(item)}/>}
+    {board && <Button ref={handleRef} size="icon-sm" variant="ghost" className="touch-none cursor-grab" aria-label={'Drag '+item.title} disabled={busy}><GripVertical/></Button>}
     <div className={board?'min-w-32 flex-1 space-y-1':'flex min-w-44 flex-1 flex-wrap items-center gap-2 [&>button]:min-w-36 [&>button]:flex-1'}>
       {item.parentId && <span className="text-xs text-muted-foreground">↳ {reference(item.parentId,parent?.issueNumber,parent?.issueKey)}</span>}
       {!!item.blockers?.length && <span className="text-xs text-muted-foreground">{blocked.length} open prerequisites</span>}
@@ -102,7 +102,7 @@ function IssueRow({lanes,triage,self,project,apply,favorites,favorite,tree,selec
       {triage && self && <TriageActions item={item} review={triage=>update({triage})} busy={busy}
         take={()=>update({assignee:self})} decline={advanced?()=>update({status:'cancelled'}):undefined}/>}
       {!hidden.includes('Assignee') && (item.kind==='ticket'?<select className="control-focus max-w-28 rounded bg-card py-1" aria-label={'Assignee for '+item.title}
-        value={item.assignee??''} onChange={e=>update({assignee:e.target.value||null})}>
+        value={item.assignee??''} disabled={busy} onChange={e=>update({assignee:e.target.value||null})}>
         <option value="">Unassigned</option>{[...roster].map(([id,name])=><option key={id} value={id}>{name}</option>)}
       </select>:<span>{item.assignee?roster.get(item.assignee):'Unassigned'}</span>)}
       {!hidden.includes('Points') && item.points!=null && <span>{item.points} pts</span>}
@@ -110,13 +110,13 @@ function IssueRow({lanes,triage,self,project,apply,favorites,favorite,tree,selec
       {!hidden.includes('Priority') && item.priority && <label className="relative rounded focus-within:ring-2 focus-within:ring-ring">
         <PriorityBadge priority={item.priority}/>
         {item.kind==='ticket'&&<select className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label={'Priority for '+item.title}
-          value={item.priority} onChange={e=>update({priority:e.target.value as WorkItem['priority']})}>
+          value={item.priority} disabled={busy} onChange={e=>update({priority:e.target.value as WorkItem['priority']})}>
           {taskPriorities.map(p=><option key={p}>{p}</option>)}</select>}
       </label>}
       <label className="relative inline-flex rounded-md focus-within:ring-2 focus-within:ring-ring">
         <StatusBadge status={item.status} color={selected?.color} label={selected?.name}/>
         <select className="absolute inset-0 size-full cursor-pointer opacity-0" aria-label={'Status for '+item.title}
-          value={item.lane??item.status} onChange={e=>{
+          value={item.lane??item.status} disabled={busy} onChange={e=>{
             const change=laneChange(options.find(o=>o.id===e.target.value)!)
             move(item,change.status,change.lane)
           }}>
@@ -351,6 +351,15 @@ export function IssueBrowser(props:Props) {
                 status={status} items={group.rows.filter(i=>(i.lane??i.status)===status.id)}/>
             </div>)}
           </div>
+          <DragOverlay dropAnimation={null}>
+            {source=>{
+              const item=tree.index.get(String(source.id))
+              return item && <div aria-hidden className="w-60 max-w-full rounded-lg border bg-card p-3 text-sm shadow-md">
+                <p className="text-xs text-muted-foreground">{reference(item.id,item.issueNumber,item.issueKey)}</p>
+                <p className="font-medium wrap-anywhere">{item.title}</p>
+              </div>
+            }}
+          </DragOverlay>
         </DragDropProvider>
       </section>
     ) : <DragDropProvider>{grouped ? taskStatuses.map(status=>{

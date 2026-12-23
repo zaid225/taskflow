@@ -76,7 +76,12 @@ export function useTaskMutation() {
       toast.success(message)
     },
     onSettled: (_data, _error, command) => {
-      if (_data || command.type === 'reorder') return client.invalidateQueries({ queryKey: root })
+      if (command.type === 'reorder') {
+        // The board cache already holds the server result or the rollback.
+        void client.invalidateQueries({ queryKey: root })
+        return
+      }
+      if (_data) return client.invalidateQueries({ queryKey: root })
     },
   })
 }

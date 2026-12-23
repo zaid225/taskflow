@@ -37,6 +37,23 @@ import { useProjects, type useOrganizationApi } from './use-workspaces'
 type Props = { directory: Directory; userId: string; api: ReturnType<typeof useOrganizationApi> }
 
 
+type IssueMove = {
+  id:string
+  revision:number
+  status:WorkItem['status']
+  lane?:string
+}
+
+function moveIssue(items:WorkItem[],change:IssueMove,confirmed:boolean) {
+  return items.map(item=>item.id===change.id && item.revision===change.revision ? {
+    ...item,
+    status:change.status,
+    lane:change.lane??null,
+    duplicateOf:change.status==='cancelled'?item.duplicateOf:null,
+    revision:item.revision+Number(confirmed),
+  } : item)
+}
+
 function StatusControl({ status, label, onChange }: {
   status: TaskStatus; label: string; onChange?: (status: TaskStatus) => void
 }) {
@@ -152,7 +169,8 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
   },onSuccess:()=>toast.success('Read token copied. Expires in 15 minutes.'),
     onError:()=>toast.error('Could not issue or copy a project token. Check server settings and clipboard access.')})
   const mcpUrl = window.location.origin + '/api/v1/organizations' + path + '/mcp'
-  const details = useQuery({ queryKey: [...scope, project.id], queryFn: () => api<ProjectContents>(path), retry: false, gcTime: 0, refetchInterval: pollInterval })
+  const projectKey = [...scope, project.id]
+  const details = useQuery({ queryKey: projectKey, queryFn: () => api<ProjectContents>(path), retry: false, gcTime: 0, refetchInterval: pollInterval })
   const [viewRevision,setViewRevision]=useState(sharedView?.revision)
   const [kind, setKind] = useState<WorkItem['kind']>('ticket')
   const [title, setTitle] = useState('')
@@ -180,9 +198,30 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
   })
   const owner = directory.ownerId === userId
   const save = useMutation({ mutationFn: (work: () => Promise<void>) => work(), onSettled: () => cache.invalidateQueries({ queryKey: scope }) })
+  const moveLock=useRef(false)
+  const move=useMutation({
+    networkMode:'always',
+    mutationFn:({id,...input}:IssueMove)=>api(path+'/items/'+id,'PATCH',input),
+    onSuccess:async(_,change)=>{
+      // Cancel a read that may contain the pre-move version before updating the cache.
+      await cache.cancelQueries({queryKey:projectKey,exact:true})
+      cache.setQueryData<ProjectContents>(projectKey,current=>current&&{
+        ...current,items:moveIssue(current.items,change,true),
+      })
+    },
+    onError:error=>toast.error(error.message),
+    onSettled:()=>{void cache.invalidateQueries({queryKey:scope})},
+  })
+  function changeStatus(item:WorkItem,status:WorkItem['status'],lane?:string) {
+    if(moveLock.current||save.isPending||(item.status===status&&(item.lane??undefined)===lane))return
+    moveLock.current=true
+    void move.mutateAsync({id:item.id,revision:item.revision,status,lane})
+      .catch(()=>{}).finally(()=>{moveLock.current=false})
+  }
   if (details.isError) return <Button variant="outline" onClick={() => void details.refetch()}>Project unavailable · Retry</Button>
   if (details.isPending) return <p role="status">Loading project…</p>
   const items = details.data.items
+  const visibleItems = move.isPending && move.variables ? moveIssue(items,move.variables,false) : items
   const roster = new Map<string,string>([['owner',owner?'You (owner)':'Project owner']])
   for (const m of directory.people) {
     if (details.data.members.includes(m.id)) roster.set(m.id,m.userId===userId?'You':m.userId)
@@ -355,18 +394,19 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
       removeShared={owner && details.data.views ? id=>save.mutate(()=>api(path+'/views/'+id,'DELETE')):undefined}
       advanced={details.data.advanced} initial={layout} project={project.id} catalog={details.data.rules?.labels} names={details.data.rules?.names} colors={details.data.rules?.colors}
       self={owner?'owner':directory.people.find(m=>m.userId===userId)?.id}
-      items={items} board={view==='Board'} busy={save.isPending} roster={roster} open={open}
+      items={visibleItems} board={view==='Board'} busy={save.isPending||move.isPending} roster={roster} open={open}
       storageKey={['project-views','v1',userId,directory.id,project.id].join(':')}
       switchView={board=>setView(board?'Board':'List')}
       apply={(input,done)=>save.mutate(()=>api(path+'/items','PATCH',input),{onSuccess:()=>{
         done()
         toast.success(input.items.length===1?'Ticket updated':'Updated '+input.items.length+' tickets')
       }})}
-      move={(item,status,lane)=>save.mutate(()=>api(path+'/items/'+item.id,'PATCH',{status,lane,revision:item.revision}))}
+      move={changeStatus}
     />}
     {active && <IssueEditor targets={owner && details.data.team?projects.filter(p=>!p.team):undefined} full={params.get('full')==='1'} expand={()=>open(active,params.get('full')!=='1')} images={!!details.data.images} items={items} advanced={details.data.advanced} following={details.data.following?.includes(active.id)}
       rules={details.data.rules} key={active.id} item={active} path={path} scope={scope} roster={roster} close={()=>open()}/>}
     {!active && params.has('issue') && <p role="alert">Item unavailable in this project. <Button variant="ghost" onClick={()=>open()}>Dismiss</Button></p>}
     {save.isError && <p role="alert">{save.error.message}</p>}
+    {move.isError && <p role="alert">{move.error.message}</p>}
   </fieldset>
 }

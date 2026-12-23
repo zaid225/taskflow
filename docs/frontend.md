@@ -15,6 +15,8 @@ The task workspace uses a TanStack Query cache scoped to the current Clerk sessi
 
 The Tasks view remembers its List or Table preference. The table uses the same query and filters, and the Board link opens the existing Kanban page. Bulk deletion confirms the selected count, sends at most three concurrent authenticated requests, and keeps failed rows selected for retry. The custom account menu and photo editor use Clerk for images and the existing TaskFlow profile query for display names.
 
+Workspace issue boards show a lightweight drag preview and update the visible status lane while the revision-checked save runs. A rejected move restores the confirmed lane and shows the server error. The personal and workspace boards finish saving before allowing a second move. Background list and statistics refreshes can continue after the board unlocks.
+
 ## V2 branch
 
 Calendar groups the existing owned task response by due date. Month controls and arrow keys make dates selectable. The command palette is available in the signed-in header and via Cmd/Ctrl+K outside form fields. The Task table supports bulk status, priority and confirmed deletion with partial-failure feedback. Saved filters are scoped to the Clerk account in the current browser, and CSV export includes only the loaded results from the active filters.

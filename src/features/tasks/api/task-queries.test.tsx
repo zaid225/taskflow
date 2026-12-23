@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -56,4 +56,27 @@ it('shows an optimistic move, restores the snapshot on error, and emits no succe
   await waitFor(() => expect(client.getQueryData(key)).toEqual([task]))
   expect(toast.error).toHaveBeenCalled()
   expect(toast.success).not.toHaveBeenCalled()
+})
+
+
+it('unlocks reordering while active statistics are still refreshing',async()=>{
+  const saved={...task,status:'done' as const}
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(Response.json({data:[saved]})))
+  const {client,result}=mount()
+  let finishRefresh:((value:{total:number;completed:number})=>void)|undefined
+  const stats=new QueryObserver(client,{
+    queryKey:taskKeys.stats, staleTime:Infinity,
+    queryFn:()=>new Promise<{total:number;completed:number}>(resolve=>{finishRefresh=resolve}),
+  })
+  const unsubscribe=stats.subscribe(()=>{})
+  try {
+    act(()=>result.current.mutate({type:'reorder',move}))
+    await waitFor(()=>expect(finishRefresh).toBeDefined())
+    await waitFor(()=>expect(result.current.isSuccess).toBe(true))
+    expect(stats.getCurrentResult().fetchStatus).toBe('fetching')
+    expect(client.getQueryData(key)).toEqual([saved])
+  } finally {
+    finishRefresh?.({total:1,completed:1})
+    unsubscribe()
+  }
 })
