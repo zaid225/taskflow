@@ -6,7 +6,7 @@ import { WorkspaceSearch } from './workspace-search'
 import { needsTriage, reference, triageQueue, triageQueues } from './issue-tools'
 import { DiscussionInbox } from './discussion-inbox'
 import { useState } from 'react'
-import { ProjectDirectory, LabelDirectory } from './workspace-directory'
+import { ProjectDirectory, LabelDirectory, ReviewDirectory } from './workspace-directory'
 import { Link, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,7 @@ const sections = {
   'All projects':'Open a project to manage issues, sprints and epics.',
   Labels:'Select a label to see matching issues, including completed ones.',
   Inbox:'Updates from projects you can access. Read status syncs across devices.',
+  Reviews:'Choose a project to connect GitHub or open its pull requests and reviews.',
   Triage:'Review unassigned tickets. Taking an issue assigns it to you.',
   Views:'Find saved views shared by project owners.',
   Search:'Search projects, documents, issues, labels, comments, sprints and epics.',
@@ -45,20 +46,26 @@ export function WorkspaceOverview({directory,userId}:{directory:Directory;userId
     try { saveDisplay(next) } catch { toast.error('Could not save display preferences on this device.') }
   }
   const label=tab==='All issues'?params.get('label'):null
-  const directoryView=tab==='All projects'||tab==='Labels'||tab==='Search'||tab==='Views'
+  const reviews=tab==='Reviews'
+  const directoryView=tab==='All projects'||tab==='Labels'||tab==='Search'||tab==='Views'||reviews
   function changeTab(next:string,filter?:string) {
     setParams({view:'work',tab:next,...(filter?{label:filter}:{})})
-    setSearch('')
-
   }
-  const [search,setSearch]=useState('')
+  const search=params.get('q')?.slice(0,160)??''
+  function setSearch(value:string) {
+    const next=new URLSearchParams(params)
+    if(value)next.set('q',value.slice(0,160))
+    else next.delete('q')
+    setParams(next,{replace:true})
+  }
   const api=useOrganizationApi()
   const {id}=directory
   const self=directory.ownerId===userId?'owner':directory.people.find(m=>m.userId===userId)?.id
+  const needsOverview=!initiatives&&tab!=='Inbox'&&tab!=='Search'&&tab!=='Views'&&!reviews
   const rules=useQuery({queryKey:['rules',userId,id],queryFn:()=>api<WorkflowSettings>('/'+id+'/rules'),
-    enabled:!initiatives&&tab!=='Inbox'&&tab!=='Search'&&tab!=='Views',retry:false,gcTime:0})
+    enabled:needsOverview,retry:false,gcTime:0})
   const query=useQuery({queryKey:['project-work',userId,id,'overview'],queryFn:()=>api<WorkspaceIssue[]>('/'+id+'/overview'),
-    enabled:!initiatives&&tab!=='Inbox'&&tab!=='Search'&&tab!=='Views', retry:false,gcTime:0,refetchInterval:30000})
+    enabled:needsOverview, retry:false,gcTime:0,refetchInterval:30000})
   const choices=tab==='Triage' && query.data?.some(row=>row.triageAccepted!==undefined)?triageQueues:tab==='My issues'?['Assigned',...(query.data?.some(i=>i.issueNumber)?['Created']:[]),'Subscribed','Activity']:tab==='All issues'?['All','Active','Backlog']:[]
   const mode=choices.find(choice=>choice===params.get('mode'))??choices[0]
   const showDone=params.has('done')?params.get('done')==='1':!!label || mode==='Created' || mode==='Activity' || mode==='Subscribed'
@@ -108,7 +115,7 @@ export function WorkspaceOverview({directory,userId}:{directory:Directory;userId
     </nav>}
     {initiatives ? <WorkspaceInitiatives org={id} userId={userId}/> : tab==='Inbox' ? <DiscussionInbox self={self} key={userId+id} org={id} userId={userId}/> : <>
     <div className="flex flex-wrap items-center gap-3">
-      <Input className="min-w-44 flex-1" type="search" aria-label="Find work across projects" maxLength={tab==='Views'?120:undefined} placeholder={directoryView?'Filter by name…':'Find an issue or project…'} value={search} onChange={e=>setSearch(e.target.value)}/>
+      <Input className="min-w-44 flex-1" type="search" aria-label={reviews?'Find a project for reviews':'Find work across projects'} maxLength={tab==='Views'||reviews?120:160} placeholder={directoryView?'Filter by name…':'Find an issue or project…'} value={search} onChange={e=>setSearch(e.target.value)}/>
       {tab==='Labels' && directory.ownerId===userId && <Button asChild size="sm"><Link to="?view=rules#labels">Manage labels</Link></Button>}
       {label && <Button variant="secondary" onClick={()=>changeTab(tab)}>Clear label · {label}</Button>}
       {tab==='Roadmap' && <Button variant="outline" aria-pressed={timeline} onClick={()=>setTimeline(!timeline)}>{timeline?'Show list':'Show timeline'}</Button>}
@@ -138,8 +145,9 @@ export function WorkspaceOverview({directory,userId}:{directory:Directory;userId
     </div>
     {tab==='Search' && <WorkspaceSearch org={id} userId={userId} search={search}/>}
     {tab==='Views' && <WorkspaceViews user={userId} org={id} filter={search}/>}
-    {tab!=='Search' && tab!=='Views' && query.isPending && <p role="status">Loading project work…</p>}
-    {tab!=='Search' && tab!=='Views' && query.isError && <Button variant="outline" onClick={()=>void query.refetch()}>Retry loading work</Button>}
+    {reviews && <ReviewDirectory org={id} search={search}/>}
+    {needsOverview && query.isPending && <p role="status">Loading project work…</p>}
+    {needsOverview && query.isError && <Button variant="outline" onClick={()=>void query.refetch()}>Retry loading work</Button>}
     {query.isSuccess && tab==='All projects' && <ProjectDirectory org={id} search={search.trim()} items={query.data}/>}
     {query.isSuccess && tab==='Labels' && <LabelDirectory labels={rules.data?.labels} search={search.trim()} items={query.data} select={name=>changeTab('All issues',name)}/>}
     {!directoryView && <>

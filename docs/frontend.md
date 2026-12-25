@@ -17,6 +17,20 @@ The Tasks view remembers its List or Table preference. The table uses the same q
 
 Workspace issue boards show a lightweight drag preview and update the visible status lane while the revision-checked save runs. A rejected move restores the confirmed lane and shows the server error. The personal and workspace boards finish saving before allowing a second move. Background list and statistics refreshes can continue after the board unlocks.
 
+Workspace bulk edits and selection shortcuts pause while an issue move is saving. Empty or fully filtered boards keep their status columns visible, including when swimlanes are enabled.
+
+Temporary project or issue refresh failures keep the open board and unsaved form inputs visible, with a retry control. Access failures clear the affected cached project data and hide its issues.
+
+Workspace project views follow the URL so deep links, reloads and browser history select the same panel. The Projects link restores the last accessible project in the current workspace when its URL omits a project ID.
+
+The full issue editor groups title, description and discussion in the main column, with properties on the right at desktop widths. Both columns stack on narrow screens. Copy link opens the full editor for the same issue and project. The signed-in recipient must have project access, and the link does not carry the sender’s layout or filters.
+
+My issues and Issues support inline priority and status changes. Opening a team issue’s status menu loads its workflow on demand. Changes use the same revision checks, project access rules and completion requirements as the project list.
+
+Focus a workspace issue row and press J or K to move between visible rows, Shift+F10 to open actions, or Ctrl/Cmd+Enter to open full detail. The row menu can also copy a direct issue link. Closing a detail you opened from a workspace list restores the current filter and returns focus to the issue row when it is still visible.
+
+Active issue filters remain visible when the filter panel closes. Clearing an individual filter keeps the search text and other filters in place.
+
 ## V2 branch
 
 Calendar groups the existing owned task response by due date. Month controls and arrow keys make dates selectable. The command palette is available in the signed-in header and via Cmd/Ctrl+K outside form fields. The Task table supports bulk status, priority and confirmed deletion with partial-failure feedback. Saved filters are scoped to the Clerk account in the current browser, and CSV export includes only the loaded results from the active filters.
@@ -31,11 +45,13 @@ Task Details can duplicate an owned task as To Do and copy its authenticated `/t
 
 ## V4 workflows
 
-The protected, lazy-loaded `/workflows` page adds a visual editor, graph validation, ticket review, and browser-local drafts. Workflows can be opened from the authenticated sidebar or command palette. See the [workflow prototype and persistence proposal](workflows-design.md) for templates, decision review, and safe task creation settings.
+The protected, lazy-loaded `/workflows` page adds a visual editor, graph validation, ticket review, and browser-local drafts. Open it from the command palette. See the [workflow prototype and persistence proposal](workflows-design.md) for templates, decision review, and safe task creation settings.
 
 ## V6 execution workspace
 
-The signed-in sidebar groups Workspace, Planning and Personal destinations. Execution Center, Timeline and My Focus share owned task data and the existing Task Inspector. Workflow Studio adds an execution overlay and a read-only presentation. [Execution Center](execution-center.md) describes the derived signals, local preferences and isolated test setup.
+The signed-in workspace sidebar shows Search, Inbox, My issues, Issues, Reviews, Projects, Views, Documents and team links. Reviews lists projects the signed-in account can access. Selecting a project opens its GitHub panel, where it can show pull requests and review status for the selected repository. Open the workspace menu for administration, workspace triage, Roadmap, Labels and personal tasks. The command palette opens Timeline, Execution Center, My Focus and AI Planning. These pages share owned task data and the existing Task Inspector. Workflow Studio adds an execution overlay and a read-only presentation. [Execution Center](execution-center.md) describes the status indicators, local preferences and isolated test setup.
+
+Workspace settings switches the sidebar to General, Members & teams, and Notifications when enabled. Workspace owners also have Plan & billing and section links for Statuses, Templates, Labels and Automations. The issue settings links focus their section in the existing shared rules form, where edits are saved together. Back to workspace restores the project route, including the remembered project when available.
 
 ## Route loading and performance
 

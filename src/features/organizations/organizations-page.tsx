@@ -2,6 +2,9 @@ import { WorkspaceTeams } from './workspace-teams'
 import { Documents } from './documents'
 import { TeamPreview } from './team-spaces'
 import { WorkspaceRules } from './workspace-rules'
+import { NotificationSettings } from './notification-settings'
+import { alertsEnabled } from './use-inbox'
+import { settingsViews } from './workspace-settings-links'
 import { Box, ChevronDown, FileText, ListTodo, Search, Settings, UserRound } from 'lucide-react'
 import { WorkspaceOverview } from './workspace-overview'
 import { AnnualPlan } from './annual-plan'
@@ -11,7 +14,7 @@ import { ProjectWorkspace } from './project-workspace'
 import { useAuth } from '@clerk/react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { Directory, Organization } from '../../../shared/schemas/organizations'
@@ -24,12 +27,14 @@ export default function OrganizationsPage() {
 function Workspace({ id }: { id?: string }) {
   const { userId } = useAuth()
   const [params] = useSearchParams()
+  const { hash } = useLocation()
   const overview = params.get('view') === 'work'
   const docs=params.get('view')==='documents'
   const rules=params.get('view')==='rules'
   const billing = params.get('view') === 'billing'
   const settings = params.get('view') === 'settings'
   const people = params.get('view') === 'people'
+  const notifications = params.get('view') === 'notifications'
   const api = useOrganizationApi()
   const cache = useQueryClient()
   const navigate = useNavigate()
@@ -71,7 +76,7 @@ function Workspace({ id }: { id?: string }) {
       <Button variant="outline" asChild><Link to="/organizations">Manage workspaces</Link></Button>
     </section>
   }
-  const managing=settings||rules||billing||people
+  const managing=settingsViews.some(view=>view===params.get('view'))
   const searching=overview&&params.get('tab')==='Search'
   const base='/organizations/'+id
   const projectTarget=base+(params.has('project')?'?'+new URLSearchParams({project:params.get('project')!}):'')
@@ -79,14 +84,16 @@ function Workspace({ id }: { id?: string }) {
   return <section className="min-w-0 space-y-4">
     <header className="space-y-3 border-b pb-3">
       <div className="min-w-0">
-        {id && <Link to="/organizations" className="control-focus text-sm text-muted-foreground hover:underline">All workspaces</Link>}
+        {id && <Link to={managing ? projectTarget : '/organizations'} className="control-focus text-sm text-muted-foreground hover:underline">
+          {managing ? 'Back to workspace' : 'All workspaces'}
+        </Link>}
         <h1 className="flex items-center gap-3 wrap-anywhere text-2xl font-semibold tracking-tight">{data && <WorkspaceLogo name={data.name} path={'/'+data.id}/>}{data?.name ?? 'Workspaces'}</h1>
         {!id && <p className="mt-1 text-sm text-muted-foreground">Open a workspace, create one for your team, or join with an invitation.</p>}
       </div>
-      {data && <div className="flex flex-wrap items-start justify-between gap-2">
+      {data && !managing && <div className="flex flex-wrap items-start justify-between gap-2">
         <nav aria-label="Workspace work" className="flex flex-wrap items-center gap-1">
           {[
-            {name:'Projects',to:projectTarget,icon:Box,current:!managing&&!overview&&!docs},
+            {name:'Projects',to:projectTarget,icon:Box,current:!overview&&!docs},
             {name:'My work',to:base+'?view=work',icon:ListTodo,current:overview&&!searching},
             {name:'Documents',to:base+'?view=documents',icon:FileText,current:docs},
             {name:'Search',to:base+'?view=work&tab=Search',icon:Search,current:searching},
@@ -94,15 +101,15 @@ function Workspace({ id }: { id?: string }) {
             <Link to={to} aria-current={current?'page':undefined}><Icon/>{name}</Link>
           </Button>)}
         </nav>
-        <details className="w-full rounded-md border sm:w-auto" key={String(managing)} open={managing||undefined}>
+        <details className="w-full rounded-md border sm:w-auto">
           <summary className="control-focus flex cursor-pointer list-none items-center gap-2 rounded-md px-3 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
             <Settings className="size-4" aria-hidden="true"/>Workspace settings<ChevronDown className="size-4" aria-hidden="true"/>
           </summary>
           <nav aria-label="Workspace administration" className="flex flex-wrap gap-1 border-t p-1 sm:max-w-xs">
-            <Button asChild variant={people?'secondary':'ghost'} size="sm"><Link to="?view=people" aria-current={people?'page':undefined}>People &amp; teams</Link></Button>
-            <Button asChild variant={settings?'secondary':'ghost'} size="sm"><Link to="?view=settings" aria-current={settings?'page':undefined}>Organization settings</Link></Button>
-            {owner && <Button asChild variant={rules?'secondary':'ghost'} size="sm"><Link to="?view=rules" aria-current={rules?'page':undefined}>Workflow rules</Link></Button>}
-            {owner && <Button asChild variant={billing?'secondary':'ghost'} size="sm"><Link to="?view=billing" aria-current={billing?'page':undefined}>Billing</Link></Button>}
+            <Button asChild variant="ghost" size="sm"><Link to="?view=people">People &amp; teams</Link></Button>
+            <Button asChild variant="ghost" size="sm"><Link to="?view=settings">Organization settings</Link></Button>
+            {owner && <Button asChild variant="ghost" size="sm"><Link to="?view=rules">Workflow rules</Link></Button>}
+            {owner && <Button asChild variant="ghost" size="sm"><Link to="?view=billing">Billing</Link></Button>}
           </nav>
         </details>
       </div>}
@@ -136,15 +143,20 @@ function Workspace({ id }: { id?: string }) {
         </form>
       </div>}
       {data && settings && <SettingsPanel name={data.name} path={'/'+data.id} owner={owner}/>}
+      {data && settings && owner && <Button variant="outline" asChild><Link to="?view=billing">Manage plan and billing</Link></Button>}
+      {data && notifications && userId && <section aria-labelledby="workspace-notifications-heading">
+        <h2 id="workspace-notifications-heading" className="mb-3 text-lg font-semibold">Notification preferences</h2>
+        {alertsEnabled ? <NotificationSettings key={userId+data.id} user={userId} org={data.id}/> : <p>Notifications are unavailable for this workspace.</p>}
+      </section>}
       {documentWorkspace && docs && userId && <Documents key={userId+documentWorkspace+params.get('doc')}
         initial={params.get('doc')??undefined} org={documentWorkspace} userId={userId} workspaceAvailable={!!data}/>}
-      {data && rules && owner && userId && <WorkspaceRules key={userId+data.id} org={data.id} userId={userId}/>}
+      {data && rules && owner && userId && <WorkspaceRules key={userId+data.id} org={data.id} userId={userId} section={hash}/>}
       {data && rules && !owner && <p role="alert">Only the workspace owner can manage rules.</p>}
       {data && billing && !owner && <p role="alert">Only the organization owner can manage billing.</p>}
-      {data && (settings || billing) && owner && userId && <AnnualPlan key={userId+data.id} org={data.id} userId={userId}/>}
+      {data && billing && owner && userId && <AnnualPlan key={userId+data.id} org={data.id} userId={userId}/>}
       {data && overview && userId && <WorkspaceOverview key={userId+data.id} directory={data} userId={userId}/>}
       {data && userId && !params.has("view") && params.get("preview") && <TeamPreview org={data.id} user={userId} id={params.get("preview")!}/>}
-      {data && !params.get("preview") && !people && !settings && !billing && !docs && !rules && !overview && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
+      {data && !params.get("preview") && !managing && !docs && !overview && userId && <ProjectWorkspace directory={data} userId={userId} api={api}/>}
       {data && people && <div className="space-y-4 rounded-xl border bg-card p-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="workspace-people-heading" tabIndex={-1} className="text-lg font-semibold">People &amp; teams</h2>

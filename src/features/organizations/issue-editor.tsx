@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TaskSelect } from '@/features/tasks/components/task-fields'
+import { PriorityBadge, StatusBadge } from '@/features/tasks/components/task-badges'
 import { issueNames } from '../../../shared/schemas/issue-workflow'
 import { issueFields, type OrgProject, type WorkItem, type WorkChange } from '../../../shared/schemas/project-work'
 import { taskPriorities } from '../../../shared/schemas/tasks'
@@ -29,13 +30,15 @@ type Props = {
   following?:boolean
   rules?:WorkflowSettings
   item: WorkItem
+  projectName: string
+  issueHref: string
   roster: Map<string,string>
   path: string
   scope: string[]
   close: () => void
 }
 
-export function IssueEditor({targets,full,expand,images,items,advanced,following,rules,item, roster, path, scope, close}: Props) {
+export function IssueEditor({targets,full,expand,images,items,advanced,following,rules,item,projectName,issueHref,roster,path,scope,close}: Props) {
   const [uploading,setUploading]=useState(false)
   const [initial] = useState(item)
   const [labels,setLabels] = useState(initial.labels??[])
@@ -79,7 +82,10 @@ export function IssueEditor({targets,full,expand,images,items,advanced,following
   const [target,setTarget]=useState(initial.linkedProject??'')
   const relink=!!targets && item.kind==='ticket' && target!==(initial.linkedProject??'')
   const parsed = issueFields.safeParse({...form,labels,...(relink?{linkedProject:target||null}:{})})
-  const changed = relink || Object.entries(form).some(([k,v])=>(initial[k as keyof WorkItem]??null) !== (v??null)) || JSON.stringify(labels)!==JSON.stringify(initial.labels??[])
+  const savedLane=rules?.lanes?.find(lane=>lane.id===item.lane)
+  const changed = relink || Object.entries(form).some(([field,value])=>field==='blockers'
+    ? JSON.stringify(value) !== JSON.stringify(initial.blockers??[])
+    : (initial[field as keyof WorkItem]??null) !== (value??null)) || JSON.stringify(labels)!==JSON.stringify(initial.labels??[])
   const stale = item.revision !== initial.revision
   function dismiss() {
     if (uploading||duplicate.isPending||save.isPending) return
@@ -87,24 +93,39 @@ export function IssueEditor({targets,full,expand,images,items,advanced,following
     else close()
   }
   return <Sheet open onOpenChange={open=>{if(!open)dismiss()}}>
-    <SheetContent className={'overflow-y-auto p-5 data-[side=right]:w-full sm:p-8 '+(full?'data-[side=right]:sm:max-w-none lg:px-[10vw]':'data-[side=right]:sm:max-w-4xl')}>
-      <SheetHeader className="p-0">
-        <SheetTitle className="capitalize">Edit {item.kind} · {reference(item.id,item.issueNumber,item.issueKey)}</SheetTitle>
-        <SheetDescription>Changes are shared with this project’s editors.</SheetDescription>
-        {expand&&<Button variant="outline" size="sm" className="self-start" onClick={expand}>{full?'Compact editor':'Open full page'}</Button>}
+    <SheetContent className={'overflow-y-auto p-5 data-[side=right]:w-full sm:p-8 '+(full?'data-[side=right]:sm:max-w-none':'data-[side=right]:sm:max-w-4xl')}>
+      <SheetHeader className={'w-full border-b p-0 pb-4 pr-7 '+(full?'mx-auto max-w-6xl':'')}>
+        <p className="text-xs text-muted-foreground wrap-anywhere">{projectName} / {reference(item.id,item.issueNumber,item.issueKey)}</p>
+        <SheetTitle className="wrap-anywhere sm:text-xl">{item.title}</SheetTitle>
+        <SheetDescription className="sr-only">Edit this {item.kind} or read the project discussion.</SheetDescription>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <StatusBadge status={item.status} label={savedLane?.name ?? rules?.names[item.status]}
+            color={savedLane?.color ?? rules?.colors?.[item.status]}/>
+          <PriorityBadge priority={item.priority}/>
+          <div className="flex flex-wrap gap-1 sm:ml-auto">
+            <Button type="button" size="sm" variant="ghost" onClick={async()=>{
+              try {
+                await navigator.clipboard.writeText(new URL(issueHref,window.location.origin).href)
+                toast.success('Issue link copied')
+              } catch {toast.error('Copy the link from your address bar.')}
+            }}><Link2/>Copy link</Button>
+            {expand&&<Button variant="outline" size="sm" onClick={expand}>{full?'Compact editor':'Open full page'}</Button>}
+          </div>
+        </div>
       </SheetHeader>
-      <form onSubmit={e=>{
+      <div className={full?'mx-auto grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,21rem)] lg:gap-x-8':'space-y-4'}>
+      <form className={full?'lg:contents':undefined} onSubmit={e=>{
         e.preventDefault()
         if (!duplicate.isPending && !uploading && !composing && parsed.success && !stale && !save.isPending && changed) save.mutate(parsed.data)
       }}>
-        <fieldset disabled={uploading||duplicate.isPending||save.isPending} className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1.5">
-          <div className="grid min-w-0 content-start gap-4">
+        <fieldset disabled={uploading||duplicate.isPending||save.isPending} className={'grid min-w-0 gap-4 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1.5 '+(full?'lg:contents':'lg:grid-cols-[minmax(0,1fr)_19rem]')}>
+          <div className="grid min-w-0 content-start gap-4 lg:col-start-1">
           <label>Title<Input required maxLength={160} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
           {!form.description && <IssueTemplate rules={rules} apply={description=>setForm({...form,description})}/>}
           <IssueDescription path={path+'/items/'+item.id} enabled={images} busy={uploading} pending={setUploading}
             value={form.description} change={description=>setForm(current=>({...current,description}))}/>
           </div>
-          <div className="grid min-w-0 content-start gap-4 rounded-xl bg-muted/60 p-4 text-sm">
+          <div className={'grid min-w-0 content-start gap-4 rounded-xl border bg-muted/35 p-4 text-sm '+(full?'lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:self-start':'')}>
           <h3 className="font-semibold">Properties</h3>
           {advanced && <Button type="button" variant="outline" size="sm" disabled={subscription.isPending}
             onClick={()=>subscription.mutate()}>{following?'Unsubscribe':'Subscribe to comments'}</Button>}
@@ -167,7 +188,7 @@ export function IssueEditor({targets,full,expand,images,items,advanced,following
           </>}
           <LabelPicker catalog={rules?.labels} selected={labels} change={setLabels}/>
           </div>
-          <div className="space-y-3 lg:col-span-2">
+          <div className={'space-y-3 '+(full?'lg:col-start-1':'lg:col-span-2')}>
           {!parsed.success && <p role="alert">{parsed.error.issues[0].message}</p>}
           {stale && <p role="alert">Someone updated this item. Copy any unsaved work and reopen the item before editing.</p>}
           {save.isError && <p role="alert">{save.error.message}</p>}
@@ -178,15 +199,6 @@ export function IssueEditor({targets,full,expand,images,items,advanced,following
           </div> : <div className="flex flex-wrap gap-2">
             <Button disabled={composing || stale || !changed || !parsed.success}>{save.isPending?'Saving…':'Save changes'}</Button>
             <Button type="button" variant="outline" onClick={dismiss}>Cancel</Button>
-            <Button type="button" variant="ghost" onClick={async()=>{
-              try {
-                const url=new URL(location.href)
-                url.searchParams.delete('layout')
-                await navigator.clipboard.writeText(url.href)
-                toast.success('Project link copied')
-              }
-              catch { toast.error('Copy the link from your address bar.') }
-            }}><Link2/>Copy link</Button>
             <Button type="button" variant="ghost" title={branchName(item)} onClick={async()=>{
               try {await navigator.clipboard.writeText(branchName(item)); toast.success('Branch name copied')}
               catch {toast.error('Could not copy the branch name.')}
@@ -195,7 +207,10 @@ export function IssueEditor({targets,full,expand,images,items,advanced,following
           </div>
         </fieldset>
       </form>
-      <IssueThread roster={roster} path={path+'/items/'+initial.id+'/comments'} onDirty={setComposing} imagesPath={images?path+'/items/'+initial.id+'/images':undefined} onUploading={setUploading}/>
+      <div className="min-w-0 lg:col-start-1">
+        <IssueThread roster={roster} path={path+'/items/'+initial.id+'/comments'} onDirty={setComposing} imagesPath={images?path+'/items/'+initial.id+'/images':undefined} onUploading={setUploading}/>
+      </div>
+      </div>
     </SheetContent>
   </Sheet>
 }

@@ -204,6 +204,20 @@
       "when": 1797951821873,
       "tag": "0028_cycle_scope_timeline",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798135648934,
+      "tag": "0029_github_issue_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798135888302,
+      "tag": "0030_github_issue_sync",
+      "breakpoints": true
     }
   ]
 }

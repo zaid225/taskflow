@@ -342,8 +342,15 @@ export function orgProjectRepository(tx:TaskTransaction,org:string,advanced=fals
       revision:projectWork.revision,...references,...workflow,id:projectWork.id,title:projectWork.title,status:projectWork.status,priority:projectWork.priority,
       assignee:projectWork.assignee,dueDate:projectWork.dueDate,startDate:projectWork.startDate,kind:projectWork.kind,
       project:orgProjects.name,projectId:orgProjects.id,labels:projectWork.labels,
+      team:fields.team??sql<boolean>`false`,
+      laneName:spacesEnabled?sql<string|null>`case when ${projectWork.lane} is not null then (
+        select configured.value->>'name' from public.team_spaces s
+        cross join lateral jsonb_array_elements(s.config->'lanes') as configured(value)
+        where s.id=${projectWork.projectId} and configured.value->>'id'=${projectWork.lane}::text
+        limit 1
+      ) end`:sql<null>`null`,
     }).from(projectWork).innerJoin(orgProjects,eq(projectWork.projectId,orgProjects.id))
-      .where(scope).orderBy(projectWork.dueDate,projectWork.title).then(rows=>rows.map(({stage,...row})=>({...row,status:stage??row.status}))),
+      .where(scope).orderBy(projectWork.dueDate,projectWork.title).then(rows=>rows.map(({stage,...row})=>({...row,status:stage??row.status,advanced}))),
     issuePage(projectId:string,{after,limit,search,status,priority}:IssuePageQuery){
       const stageValue=advanced?sql<string>`coalesce(${projectWork.stage}::text,${projectWork.status}::text)`:sql<string>`${projectWork.status}::text`
       const key=references.issueKey??sql<null>`null::text`

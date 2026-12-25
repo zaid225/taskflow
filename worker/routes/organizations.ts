@@ -23,13 +23,14 @@ import { orgProjectRepository } from '../repositories/org-project-repository'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createOrganization, inviteDigest, inviteMember, orgIdSchema, redeemInvitation } from '../../shared/schemas/organizations'
-import { withClerkTransaction } from '../db/authenticated-transaction'
+import { withClerkTransaction, type TaskTransaction } from '../db/authenticated-transaction'
 import type { openDatabase } from '../db/client'
 import type { ApiEnv } from '../middleware/clerk-session'
 import { RequestError, unauthenticated } from '../lib/api-error'
 import { parse, readJson } from '../lib/request'
 import { organizationRepository } from '../repositories/organization-repository'
 import { organizationService } from '../services/organization-service'
+import { projectGithubBinding } from '../repositories/github-delivery-repository'
 
 export function organizationRoutes(connect: typeof openDatabase) {
   const app = new Hono<ApiEnv>()
@@ -78,11 +79,11 @@ export function organizationRoutes(connect: typeof openDatabase) {
   app.post('/:org/billing/subscribe',c=>billing(c,'subscribe'))
   app.post('/:org/billing/cancel',c=>billing(c,'cancel'))
   type Projects = ReturnType<typeof orgProjectService>
-  async function projects<T>(c: Context<ApiEnv>, action: (service: Projects) => Promise<T>) {
+  async function projects<T>(c: Context<ApiEnv>, action: (service: Projects, tx:TaskTransaction) => Promise<T>) {
     const org = id(c)
     const actor = c.get('userId')
     const {db,close} = connect(c.env)
-    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org,c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.WORKSPACE_TEAMS_ENABLED==='true',c.env.TEAM_SPACES_ENABLED==='true'&&c.env.WORKSPACE_TEAMS_ENABLED==='true'&&c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.ISSUE_INTAKE_ENABLED==='true' && c.env.ISSUE_WORKFLOW_ENABLED==='true'), organizationRepository(tx,actor),actor,org,c.env.CYCLE_HISTORY_ENABLED==='true',c.env.CYCLE_COMMITMENTS_ENABLED==='true',c.env.CYCLE_SCOPE_TIMELINE_ENABLED==='true'))) }
+    try { return await withClerkTransaction(db, actor, tx => action(orgProjectService(orgProjectRepository(tx,org,c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.WORKSPACE_TEAMS_ENABLED==='true',c.env.TEAM_SPACES_ENABLED==='true'&&c.env.WORKSPACE_TEAMS_ENABLED==='true'&&c.env.ISSUE_WORKFLOW_ENABLED==='true',c.env.ISSUE_INTAKE_ENABLED==='true' && c.env.ISSUE_WORKFLOW_ENABLED==='true'), organizationRepository(tx,actor),actor,org,c.env.CYCLE_HISTORY_ENABLED==='true',c.env.CYCLE_COMMITMENTS_ENABLED==='true',c.env.CYCLE_SCOPE_TIMELINE_ENABLED==='true'),tx)) }
     finally { await close() }
   }
   const pid = (c:Context<ApiEnv>)=>parse(orgIdSchema,c.req.param('project'))
@@ -203,6 +204,28 @@ export function organizationRoutes(connect: typeof openDatabase) {
       pull:(c,link,status)=>projects(c,s=>s.updateTickets(pid(c),{
         items:[{id:link.ticket,revision:link.revision}],change:{status},
       })),
+      binding:c=>projects(c,async(s,tx)=>{
+        await s.authorize(pid(c),true)
+        return projectGithubBinding(tx,pid(c),c.get('userId')).read()
+      }),
+      activity:c=>projects(c,async(s,tx)=>{
+        await s.authorize(pid(c),true)
+        return projectGithubBinding(tx,pid(c),c.get('userId')).activity()
+      }),
+      bind:(c,binding)=>projects(c,async(s,tx)=>{
+        await s.authorize(pid(c),true)
+        try {await projectGithubBinding(tx,pid(c),c.get('userId')).replace(binding)}
+        catch(error){
+          const cause=error instanceof Error&&error.cause?error.cause:error
+          if(cause&&typeof cause==='object'&&'code' in cause&&cause.code==='23505')
+            throw new RequestError(409,'GITHUB_BINDING_CONFLICT','This repository is unavailable for automatic sync.')
+          throw error
+        }
+      }),
+      unbind:c=>projects(c,async(s,tx)=>{
+        await s.authorize(pid(c),true)
+        await projectGithubBinding(tx,pid(c),c.get('userId')).remove()
+      }),
     },
   ))
   const schedules=path+'/schedules'

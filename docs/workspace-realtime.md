@@ -91,6 +91,8 @@ On a staging Supabase project with workspace Realtime installed, disable public 
 
 Presence adds one temporary room per active co-editing tab. No room is opened for view-only readers or unsaved documents. Failed connections leave document saving available. Check peak room counts and reconnect rates before wider rollout.
 
+Co-editors can keep typing during publication. The editor retains keystrokes entered after the request started and publishes those edits against the next saved revision. It publishes after a short pause or roughly every five seconds during continuous typing, subject to request completion and conflict checks. Updates between devices remain revision-based. Text stays out of presence and broadcast messages.
+
 ### Browser reconnect fallback
 
 When the browser reports it is online again, TaskFlow coalesces the signal for 250 ms and invalidates the signed-in account's matching workspace queries. Active reads refetch through the Worker, including when the private socket is disabled or still reconnecting. An API request already in progress can finish. Inactive queries are marked stale for their next use. Billing, provider lookups, other accounts and other workspace records are excluded. This recovery reads the latest authorized state. It has no durable offline write queue or replay cursor.

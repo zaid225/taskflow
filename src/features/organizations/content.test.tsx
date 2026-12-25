@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { IssueThread } from './issue-thread'
 import { Documents } from './documents'
@@ -196,6 +196,58 @@ it('publishes edits only after opting in and continues on the saved revision',as
   await screen.findByText('Up to date · v2',{}, {timeout:4000})
   expect(latest.body).toBe('Second draft')
   expect(api.mock.calls.filter(call=>call[1]==='PUT')).toHaveLength(1)
+})
+
+it('keeps typing during a co-edit save and publishes the newer text on the next revision',async()=>{
+  let latest={id:crypto.randomUUID(),title:'Sync',body:'Draft',revision:1}
+  let finishFirstSave:(()=>void)|undefined
+  api.mockImplementation(async(path,method,input)=>{
+    if(method==='PUT'){
+      if(input.revision===1)await new Promise<void>(resolve=>{finishFirstSave=resolve})
+      latest={...input,revision:input.revision+1}
+      return latest
+    }
+    return path.endsWith('/documents')?[latest]:latest
+  })
+  render(setup()(<Documents org="org" userId="a" initial={latest.id}/>))
+  fireEvent.click(await screen.findByText('Edit document'))
+  fireEvent.click(screen.getByLabelText(/Co-edit/))
+  fireEvent.change(screen.getByLabelText('Content'),{target:{value:'First edit'}})
+  fireEvent.click(screen.getByRole('button',{name:'Save document'}))
+  await waitFor(()=>expect(finishFirstSave).toBeDefined())
+  const editor=screen.getByLabelText<HTMLTextAreaElement>('Content')
+  expect(editor.disabled).toBe(false)
+  fireEvent.change(editor,{target:{value:'Second edit typed during save'}})
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Updated title'}})
+  finishFirstSave?.()
+  await screen.findByText('Unpublished edits')
+  expect(editor.value).toBe('Second edit typed during save')
+  fireEvent.click(screen.getByRole('button',{name:'Save document'}))
+  await screen.findByText('Up to date · v3')
+  expect(api.mock.calls.filter(call=>call[1]==='PUT').map(call=>call[2])).toEqual([
+    expect.objectContaining({revision:1,body:'First edit'}),
+    expect.objectContaining({revision:2,title:'Updated title',body:'Second edit typed during save'}),
+  ])
+})
+
+it('publishes a revision during continuous editing without waiting for an idle gap',async()=>{
+  let latest={id:crypto.randomUUID(),title:'Sync',body:'Draft',revision:1}
+  api.mockImplementation(async(path,method,input)=>{
+    if(method==='PUT'){latest={...input,revision:input.revision+1};return latest}
+    return path.endsWith('/documents')?[latest]:latest
+  })
+  render(setup()(<Documents org="org" userId="a" initial={latest.id}/>))
+  fireEvent.click(await screen.findByText('Edit document'))
+  vi.useFakeTimers()
+  try{
+    fireEvent.click(screen.getByLabelText(/Co-edit/))
+    for(let step=1;step<=5;step++){
+      fireEvent.change(screen.getByLabelText('Content'),{target:{value:'Continuous edit '+step}})
+      await act(async()=>{await vi.advanceTimersByTimeAsync(step===5?650:1100)})
+      if(step<5)expect(api.mock.calls.filter(call=>call[1]==='PUT')).toHaveLength(0)
+    }
+    expect(latest).toMatchObject({revision:2,body:'Continuous edit 5'})
+  }finally{vi.useRealTimers()}
 })
 
 it('merges separate edits from a live revision and publishes the combined draft',async()=>{

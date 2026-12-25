@@ -1,14 +1,15 @@
-import {syncIssue,syncInput,type LinkState} from '../services/github-app'
+import {authorizeRepository,syncIssue,syncInput,type GithubRepository,type LinkState} from '../services/github-app'
 import { Hono, type Context } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
-import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { listIssues, verifyImport, confirmIssue, githubConfig, start, finish, open, seal, session, choices, verifyDelivery } from '../services/github-app'
+import { listIssues, verifyImport, confirmIssue, githubConfig, start, finish, open, seal, session, choices } from '../services/github-app'
 import { readReviews } from '../services/github-reviews'
 import type { ApiEnv } from '../middleware/clerk-session'
 import { RequestError } from '../lib/api-error'
 import { parse, readJson } from '../lib/request'
 import { orgIdSchema } from '../../shared/schemas/organizations'
+import type { GithubSyncActivity } from '../../shared/schemas/github-sync'
+import { githubSyncEnabled } from '../services/github-sync'
 
 type Ctx=Context<ApiEnv>
 const flow='tf_github_flow'
@@ -33,14 +34,6 @@ githubRoutes.get('/integrations/github/callback',async c=>{
   if(result.cookie)setCookie(c,account,result.cookie,options(c,projects,3600))
   return c.redirect(result.path)
 })
-githubRoutes.post('/webhooks/github',bodyLimit({maxSize:2*1024*1024}),async c=>{
-  const secret=c.env.GITHUB_WEBHOOK_SECRET
-  if(!secret||secret===c.env.GITHUB_TOKEN_ENCRYPTION_KEY||secret.length<32)
-    throw new RequestError(503,'HOOK_DISABLED','Webhook unavailable.')
-  if(!verifyDelivery(secret,c.req.header('x-hub-signature-256'),new Uint8Array(await c.req.arrayBuffer())))
-    throw new RequestError(403,'HOOK_INVALID','Invalid signature.')
-  return c.body(null,204)
-})
 
 const page=z.coerce.number().int().min(1).max(10000).default(1)
 const positive=z.coerce.number().int().positive()
@@ -49,6 +42,10 @@ export function projectGithub(authorize:(c:Ctx,owner?:boolean)=>Promise<unknown>
   sync?:{
     lookup:(c:Ctx,source:string)=>Promise<LinkState>
     pull:(c:Ctx,link:LinkState,status:'todo'|'done')=>Promise<void>
+    binding?:(c:Ctx)=>Promise<{id:string;repository:string}|null>
+    activity?:(c:Ctx)=>Promise<GithubSyncActivity[]>
+    bind?:(c:Ctx,repository:GithubRepository)=>Promise<void>
+    unbind?:(c:Ctx)=>Promise<unknown>
   }) {
   const app=new Hono<ApiEnv>()
   app.use('*',async(c,next)=>{await authorize(c);await next()})
@@ -73,6 +70,34 @@ export function projectGithub(authorize:(c:Ctx,owner?:boolean)=>Promise<unknown>
     const {login,repo}=current(c)??{}
     return c.json({data:{login,repo}})
   })
+  app.get('/automatic',async c=>{
+    if(!githubSyncEnabled(c.env)||!sync?.binding)return c.json({data:{available:false}})
+    await authorize(c,true)
+    return c.json({data:{available:true,binding:await sync.binding(c)}})
+  })
+  app.get('/automatic/activity',async c=>{
+    if(!githubSyncEnabled(c.env)||!sync?.activity)throw new RequestError(404,'NOT_FOUND','Automatic sync is unavailable.')
+    await authorize(c,true)
+    return c.json({data:await sync.activity(c)})
+  })
+  app.put('/automatic',async c=>{
+    if(!githubSyncEnabled(c.env)||!sync?.bind)throw new RequestError(404,'NOT_FOUND','Automatic sync is unavailable.')
+    await authorize(c,true)
+    parse(z.strictObject({confirm:z.literal(true)}),await readJson(c))
+    const value=required(c)
+    if(!value.repo||!value.installationId||!value.repositoryId)
+      throw new RequestError(409,'REPO_REQUIRED','Select your repository again to enable automatic sync.')
+    const binding={repository:value.repo,installationId:value.installationId,repositoryId:value.repositoryId}
+    await authorizeRepository(githubConfig(c.env),value.token,binding)
+    await sync.bind(c,binding)
+    return c.body(null,204)
+  })
+  app.delete('/automatic',async c=>{
+    if(!githubSyncEnabled(c.env)||!sync?.unbind)throw new RequestError(404,'NOT_FOUND','Automatic sync is unavailable.')
+    await authorize(c,true)
+    await sync.unbind(c)
+    return c.body(null,204)
+  })
   app.delete('/account',c=>{
     required(c)
     deleteCookie(c,account,options(c,projects,0))
@@ -90,7 +115,7 @@ export function projectGithub(authorize:(c:Ctx,owner?:boolean)=>Promise<unknown>
     const repo=list.options.find(r=>r.id===input.id)?.name
     if(!repo)throw new RequestError(404,'GITHUB_REPO','Repository unavailable.')
     await authorize(c)
-    setCookie(c,account,seal(githubConfig(c.env),{...value,repo}),options(c,projects,3600))
+    setCookie(c,account,seal(githubConfig(c.env),{...value,repo,installationId:input.installation,repositoryId:input.id}),options(c,projects,3600))
     return c.body(null,204)
   })
   app.get('/issues',async c=>{

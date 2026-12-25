@@ -1,4 +1,8 @@
 import { dispatchSchedules } from './services/schedules'
+import { createHmac, generateKeyPairSync, randomBytes } from 'node:crypto'
+import { annualCycles } from '../shared/schemas/billing'
+import { dispatchGithubIssues } from './services/github-sync'
+import { githubConfig,seal } from './services/github-app'
 import { shiftDay,type Schedule } from '../shared/schemas/schedules'
 import { dispatchAlerts } from './services/web-push'
 import type { ClerkHonoVariables } from '@clerk/hono'
@@ -74,6 +78,8 @@ beforeAll(async () => {
   await pg.exec(await readFile(new URL('../drizzle/0026_cycle_closures.sql', import.meta.url),'utf8'))
   await pg.exec(await readFile(new URL('../drizzle/0027_cycle_commitments.sql', import.meta.url),'utf8'))
   await pg.exec(await readFile(new URL('../drizzle/0028_cycle_scope_timeline.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0029_github_issue_deliveries.sql', import.meta.url),'utf8'))
+  await pg.exec(await readFile(new URL('../drizzle/0030_github_issue_sync.sql', import.meta.url),'utf8'))
   await pg.exec('set role taskflow_runtime')
 }, 30000)
 afterAll(() => pg.close())
@@ -411,7 +417,10 @@ it('checks plan pricing, reuses checkout, verifies paid access and stops renewal
     if(String(url).endsWith('/invoices?subscription_id=sub_fixture')) return Response.json({items:[invoice]})
     if(String(url).endsWith('/plans/plan_fixture')) return Response.json({id:sub.plan_id,period:'yearly',interval:1,item:{currency:'INR',amount}})
     if(String(url).endsWith('/subscriptions')) attempts++
-    if(String(url).endsWith('/cancel')) cancellation=JSON.parse(String(options?.body))
+    if(String(url).endsWith('/cancel')){
+      cancellation=JSON.parse(String(options?.body))
+      return Response.json({...sub,current_end:1})
+    }
     return Response.json(sub)
   })
   try {
@@ -436,7 +445,9 @@ it('checks plan pricing, reuses checkout, verifies paid access and stops renewal
     expect(await payload(await billing())).not.toHaveProperty('report')
     sub.paid_count=1
     expect(await payload(await billing())).toMatchObject({report:[{name:'General',tickets:0}]})
-    expect(await payload(await billing('/cancel'))).toMatchObject({stopping:true})
+    const cancelled=await payload(await billing('/cancel'))
+    expect(cancelled).toMatchObject({stopping:true})
+    expect(cancelled).not.toHaveProperty('report')
     expect(cancellation).toEqual({cancel_at_cycle_end:true})
     sub.current_end=1
     expect(await payload(await billing())).not.toHaveProperty('report')
@@ -481,6 +492,28 @@ it('shares workspace documents with members and refuses stale and cross-tenant w
   expect((await request('outsider','/'+other+'/documents','PUT',{...edit,revision:2})).status).toBe(409)
   expect(await payload(await request('writer',path+'/'+input.id))).toMatchObject({body:'Reviewed'})
   expect((await request('reader','/'+org+'/rules','PUT',await payload(await request('reader','/'+org+'/rules')))).status).toBe(403)
+  const documentSignals=async(user:string)=>{
+    await pg.exec('reset role')
+    try {
+      return (await pg.query(
+        "select 1 from realtime.notifications where event='documents' and topic=$1 and private and payload='{}'::jsonb",
+        ['taskflow:inbox:'+org+':'+user],
+      )).rows.length
+    }finally{await pg.exec('set role taskflow_runtime')}
+  }
+  const ownerSignals=await documentSignals('writer')
+  const memberSignals=await documentSignals('reader')
+  expect(memberSignals).toBeGreaterThan(0)
+  const {people:[member]}=await payload<{people:{id:string}[]}>(await request('writer','/'+org))
+  expect((await request('writer','/'+org+'/members/'+member.id,'DELETE')).status).toBe(204)
+  expect((await request('reader',path)).status).toBe(404)
+  expect((await request('reader',path+'/'+input.id)).status).toBe(404)
+  expect((await request('reader',path+'/'+input.id+'/history')).status).toBe(404)
+  expect((await request('reader',path,'PUT',{...edit,revision:2,body:'Save from a revoked session'})).status).toBe(404)
+  expect(await payload(await request('writer',path,'PUT',{...edit,revision:2,body:'Owner-only revision'})))
+    .toMatchObject({revision:3})
+  expect(await documentSignals('writer')).toBe(ownerSignals+1)
+  expect(await documentSignals('reader')).toBe(memberSignals)
 })
 
 it('only applies priority automation on new matching tickets and guards rule revisions',async()=>{
@@ -882,9 +915,13 @@ it('isolates private spaces, allocates team references and revokes writes on gue
   const [existing]=await payload<{id:string}[]>(await call('engineer','/spaces'))
   const project='/projects/'+existing.id
   const ticket=()=>({kind:'ticket',title:'New ticket',id:crypto.randomUUID()})
-  const assigned=ticket()
+  const assigned={...ticket(),title:'Private engineering handoff'}
   expect((await call('engineer',project+'/items',assigned)).status).toBeLessThan(300)
   expect(await payload(await call('lead','/overview'))).toMatchObject([{issueKey:'ENG-1'}])
+  async function findHandoff(actor:string) {
+    return payload<{work:{title:string}[]}>(await call(actor,'/search',{text:assigned.title}))
+  }
+  expect((await findHandoff('engineer')).work).toEqual([expect.objectContaining({title:assigned.title})])
   expect((await call('lead','/teams',{...save,name:'Design'})).status).toBe(409)
   expect((await call('lead','/teams',{...save,name:'Design',space:{...save.space,prefix:'DES'}})).status).toBe(204)
   const [design]=await payload<{id:string}[]>(await call('lead','/spaces'))
@@ -907,6 +944,8 @@ it('isolates private spaces, allocates team references and revokes writes on gue
   expect(await payload(await call('lead',project))).toMatchObject({items:[{assignee:null}]})
   expect(await payload(await call('engineer','/spaces'))).toEqual([{id:design.id,name:'Design',prefix:'DES',editor:true}])
   expect((await call('engineer','/spaces/'+existing.id+'/preview')).status).toBe(404)
+  expect((await findHandoff('engineer')).work).toEqual([])
+  expect((await findHandoff('lead')).work).toEqual([expect.objectContaining({title:assigned.title})])
   expect((await call('lead','/teams',{...update,existing:{...update.existing,revision:3},space:{...save.space,guests:members}})).status).toBe(204)
   expect(await payload(await call('engineer','/spaces/'+existing.id+'/preview'))).toMatchObject([{number:1}])
   expect((await call('engineer',project+'/items',ticket())).status).toBe(404)
@@ -1006,6 +1045,10 @@ it('scopes lanes to the team and only links open duplicates inside that team',as
   const url=path+'/items/'+source
   expect((await call(url,'PATCH',{status:'done',lane,revision:1})).status).toBe(409)
   expect((await call(path+'/items','PATCH',{items:[{id:source,revision:1}],change:{status:'in_review',lane}})).status).toBe(204)
+  expect(await payload(await call('/overview'))).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:source,team:true,advanced:true,lane,laneName:'Testing',revision:2}),
+    expect.objectContaining({id:foreign,team:false,laneName:null}),
+  ]))
   expect((await call(rules,'PUT',{...config,revision:1,lanes:[]})).status).toBe(409)
   const duplicate=(id:string)=>call(url+'/duplicate','PUT',{target:id,revision:2})
   expect((await duplicate(foreign)).status).toBe(404)
@@ -1312,6 +1355,52 @@ it('records a subscription check once and only for the linked mode',async()=>{
   }finally{await pg.exec('set role taskflow_runtime')}
 })
 
+it('retries a failed Razorpay lookup and records a redelivered payment only once',async()=>{
+  const org=crypto.randomUUID()
+  const subscription='sub_webhookReceipt'
+  const plan='plan_webhookFixture'
+  const env={
+    WORKSPACE_EVENTS_ENABLED:'true',RAZORPAY_MODE:'test',
+    RAZORPAY_KEY_ID:'rzp_test_fixture',RAZORPAY_KEY_SECRET:'fixture',
+    RAZORPAY_PLAN_ID:plan,RAZORPAY_WEBHOOK_SECRET:randomBytes(32).toString('hex'),
+  }
+  expect((await request('webhook-owner','','POST',{id:org,name:'Webhook receipts'})).status).toBe(201)
+  await pg.exec('reset role')
+  try {
+    await pg.query("insert into organization_billing(org_id,mode,subscription) values ($1,'test',$2)",[org,subscription])
+  }finally{await pg.exec('set role taskflow_runtime')}
+  const paidUntil=Math.floor(Date.now()/1000)+86400
+  const provider=vi.fn(async()=>Response.json({
+    id:subscription,plan_id:plan,status:'active',paid_count:1,current_end:paidUntil,quantity:1,total_count:annualCycles,
+  })).mockResolvedValueOnce(new Response(null,{status:503}))
+  const body=JSON.stringify({
+    event:'subscription.charged',payload:{subscription:{entity:{id:subscription,plan_id:plan,status:'pending'}}},
+  })
+  const signature=createHmac('sha256',env.RAZORPAY_WEBHOOK_SECRET).update(body).digest('hex')
+  const post=()=>app.request('/api/v1/webhooks/razorpay',{
+    method:'POST',body,headers:{'X-Razorpay-Signature':signature},
+  },env)
+  const receipts=async()=>{
+    await pg.exec('reset role')
+    try {
+      return (await pg.query('select mode,state,paid_count,paid_until::int from billing_receipts where org_id=$1',[org])).rows
+    }finally{await pg.exec('set role taskflow_runtime')}
+  }
+  vi.stubGlobal('fetch',provider)
+  try {
+    expect((await post()).status).toBe(502)
+    expect(await receipts()).toEqual([])
+    expect((await post()).status).toBe(204)
+    expect((await post()).status).toBe(204)
+    expect(provider).toHaveBeenCalledTimes(3)
+    expect(await receipts()).toEqual([{mode:'test',state:'active',paid_count:1,paid_until:paidUntil}])
+    const audit=await app.request('/api/v1/organizations/'+org+'/audit',
+      {headers:{'test-user':'webhook-owner'}},{ORGANIZATIONS_ENABLED:'true',WORKSPACE_EVENTS_ENABLED:'true'})
+    const events=await payload<{resource:string;operation:string}[]>(audit)
+    expect(events.filter(event=>event.resource==='subscription')).toEqual([expect.objectContaining({operation:'active'})])
+  }finally{vi.unstubAllGlobals()}
+})
+
 it('refreshes only the owner and editors for private issue writes with content-free broadcasts', async () => {
   const id = crypto.randomUUID()
   const path = '/' + id + '/projects/' + id
@@ -1528,3 +1617,159 @@ it('keeps the original cycle commitment and freezes scope changes on rollover',a
     expect.objectContaining({ticket:original,fromCycle:null,toCycle:source,rollover:false}),
   ]))
 })
+
+it('processes only owner-authorized GitHub events and reopens only an unchanged automatic close',async()=>{
+  const owner='github-owner',org=crypto.randomUUID(),repository='octo/project'
+  const connect=()=>({db:db as unknown as TaskDatabase,close:async()=>{}})
+  const env={
+    ORGANIZATIONS_ENABLED:'true',ISSUE_WORKFLOW_ENABLED:'true',GITHUB_WEBHOOK_INTAKE_ENABLED:'true',
+    GITHUB_AUTOMATIC_SYNC_ENABLED:'true',CLERK_AUTHORIZED_PARTIES:'http://localhost',
+    GITHUB_APP_ID:'42',GITHUB_APP_SLUG:'example',GITHUB_CLIENT_ID:'example',GITHUB_CLIENT_SECRET:'fixture',
+    GITHUB_TOKEN_ENCRYPTION_KEY:randomBytes(32).toString('hex'),GITHUB_WEBHOOK_SECRET:randomBytes(32).toString('hex'),
+    GITHUB_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'}).toString(),
+  }
+  const project='/'+org+'/projects/'+org
+  const gateway='http://localhost/api/v1'
+  const github=project+'/github'
+  const cookie='tf_github_account='+seal(githubConfig(env),{
+    user:owner,org,project:org,login:'octo',token:'user-fixture',repo:repository,
+    repositoryId:34,installationId:12,expires:Date.now()+60_000,
+  })
+  let providerState='open'
+  let installationResponse=200
+  let repositoryInstallationResponse=200
+  let duringRepositoryCheck:(()=>Promise<void>)|undefined
+  let suspendedAt:string|null=null
+  const provider=vi.fn(async(input:string,init?:RequestInit)=>{
+    const url=new URL(input)
+    if(url.pathname==='/app')return Response.json({id:42,slug:'example'})
+    if(url.pathname==='/app/installations/12'){
+      return Response.json({id:12,app_id:42,suspended_at:suspendedAt},{status:installationResponse})
+    }
+    if(url.pathname==='/app/installations/12/access_tokens'){
+      expect(JSON.parse(String(init?.body))).toEqual({repository_ids:[34],permissions:{issues:'read'}})
+      return Response.json({token:'install-fixture'})
+    }
+    if(url.pathname==='/repos/'+repository+'/installation'){
+      await duringRepositoryCheck?.()
+      return Response.json({id:12,app_id:42},{status:repositoryInstallationResponse})
+    }
+    if(url.pathname==='/repos/'+repository)return Response.json({id:34,full_name:repository,permissions:{admin:true}})
+    if(url.pathname==='/repos/'+repository+'/issues/56')return Response.json({number:56,title:'Fix own ticket',state:providerState})
+    return new Response(null,{status:404})
+  })
+  vi.stubGlobal('fetch',provider)
+  const call=(actor:string,path:string,method='GET',body?:unknown)=>app.request(gateway+'/organizations'+path,{
+    method,body:JSON.stringify(body),headers:{'test-user':actor,cookie,'Content-Type':'application/json'},
+  },env)
+  const deliver=(action:'closed'|'reopened',repositoryId=34)=>{
+    const body=JSON.stringify({action,installation:{id:12},repository:{id:repositoryId},issue:{number:56,updated_at:crypto.randomUUID()}})
+    return app.request(gateway+'/webhooks/github',{method:'POST',body,headers:{
+      'X-GitHub-Event':'issues','X-GitHub-Delivery':crypto.randomUUID(),
+      'X-Hub-Signature-256':'sha256='+createHmac('sha256',env.GITHUB_WEBHOOK_SECRET).update(body).digest('hex'),
+    }},env)
+  }
+  const lifecycle=(action:'suspend'|'deleted'|'unsuspend',options=env,signed=true)=>{
+    const body=JSON.stringify({action,installation:{id:12}})
+    return app.request(gateway+'/webhooks/github',{method:'POST',body,headers:{
+      'X-GitHub-Event':'installation','X-GitHub-Delivery':crypto.randomUUID(),
+      'X-Hub-Signature-256':signed?'sha256='+createHmac('sha256',env.GITHUB_WEBHOOK_SECRET).update(body).digest('hex'):'',
+    }},options)
+  }
+  const removeRepository=(id:number,installationId=12)=>{
+    const body=JSON.stringify({action:'removed',installation:{id:installationId},repositories_removed:[{id}]})
+    return app.request(gateway+'/webhooks/github',{method:'POST',body,headers:{
+      'X-GitHub-Event':'installation_repositories','X-GitHub-Delivery':crypto.randomUUID(),
+      'X-Hub-Signature-256':'sha256='+createHmac('sha256',env.GITHUB_WEBHOOK_SECRET).update(body).digest('hex'),
+    }},env)
+  }
+  try{
+    expect((await call(owner,'','POST',{id:org,name:'GitHub studio'})).ok).toBe(true)
+    expect((await call('outside',github+'/automatic','PUT',{confirm:true})).status).toBe(404)
+    expect(provider).not.toHaveBeenCalled()
+    const ticket=await payload<string>(await call(owner,github+'/issues/import','POST',{
+      number:56,title:'Fix own ticket',repository,shareWithProject:true,
+    }))
+    expect((await deliver('closed')).status).toBe(204)
+    expect((await call(owner,github+'/automatic','PUT',{confirm:true})).status).toBe(204)
+    const directory=await payload<{code:string}>(await request(owner,'/'+org+'/invitations','POST',{email:'github-member@example.org'}))
+    expect((await request('github-member','/redeem','POST',{code:directory.code,confirm:true})).ok).toBe(true)
+    const {people}=await payload<{people:{id:string}[]}>(await request(owner,'/'+org))
+    expect((await call(owner,project+'/members','PUT',{member:people[0].id,grant:true})).status).toBe(204)
+    expect((await call('github-member',github+'/automatic/activity')).status).toBe(403)
+    const activity=async()=>payload<{issue:number;action:string;state:string;receivedAt:string}[]>(await call(owner,github+'/automatic/activity'))
+    const read=async()=>{
+      const data=await payload<{items:{id:string;status:string;revision:number}[]}>(await call(owner,project))
+      return data.items.find(item=>item.id===ticket)!
+    }
+    providerState='closed'
+    await dispatchGithubIssues(env,connect)
+    expect((await read()).status).toBe('todo')
+    expect((await deliver('closed',35)).status).toBe(204)
+    await dispatchGithubIssues(env,connect)
+    expect((await read()).status).toBe('todo')
+    expect((await deliver('closed')).status).toBe(204)
+    expect(await activity()).toEqual([expect.objectContaining({issue:56,action:'closed',state:'queued'})])
+    await dispatchGithubIssues(env,connect)
+    expect((await read()).status).toBe('done')
+    expect(await activity()).toEqual([expect.objectContaining({issue:56,action:'closed',state:'applied'})])
+    providerState='open'
+    expect((await deliver('reopened')).status).toBe(204)
+    await dispatchGithubIssues(env,connect)
+    expect((await read()).status).toBe('todo')
+
+    const {revision}=await read()
+    expect((await call(owner,project+'/items/'+ticket,'PATCH',{revision,status:'done'})).status).toBe(204)
+    expect((await deliver('reopened')).status).toBe(204)
+    await dispatchGithubIssues(env,connect)
+    expect((await read()).status).toBe('done')
+
+    const binding=async()=>payload<{binding:{id:string}|null}>(await call(owner,github+'/automatic'))
+    expect((await binding()).binding).toBeTruthy()
+    const beforeRemoval=provider.mock.calls.length
+    expect((await removeRepository(35)).status).toBe(204)
+    expect((await removeRepository(34,13)).status).toBe(204)
+    expect(provider).toHaveBeenCalledTimes(beforeRemoval)
+    expect((await removeRepository(34)).status).toBe(204)
+    expect((await binding()).binding).toBeTruthy()
+    repositoryInstallationResponse=503
+    expect((await removeRepository(34)).status).toBe(503)
+    const originalBinding=(await binding()).binding
+    repositoryInstallationResponse=404
+    duringRepositoryCheck=async()=>{
+      expect((await call(owner,github+'/automatic','PUT',{confirm:true})).status).toBe(204)
+    }
+    expect((await removeRepository(34)).status).toBe(204)
+    expect((await binding()).binding?.id).not.toBe(originalBinding?.id)
+    expect((await binding()).binding).toBeTruthy()
+    duringRepositoryCheck=undefined
+    expect((await removeRepository(34)).status).toBe(204)
+    expect((await binding()).binding).toBeNull()
+    expect((await removeRepository(34)).status).toBe(204)
+    expect((await call(owner,github+'/automatic','PUT',{confirm:true})).status).toBe(204)
+    const beforeLifecycle=provider.mock.calls.length
+    expect((await lifecycle('suspend',env,false)).status).toBe(403)
+    expect((await lifecycle('suspend',{...env,GITHUB_AUTOMATIC_SYNC_ENABLED:'false'})).status).toBe(204)
+    expect(provider).toHaveBeenCalledTimes(beforeLifecycle)
+    expect((await lifecycle('suspend')).status).toBe(204)
+    installationResponse=503
+    expect((await lifecycle('deleted')).status).toBe(503)
+    expect((await binding()).binding).toBeTruthy()
+    installationResponse=200
+    suspendedAt=new Date().toISOString()
+    expect((await lifecycle('suspend')).status).toBe(204)
+    expect((await binding()).binding).toBeNull()
+    expect((await lifecycle('unsuspend')).status).toBe(204)
+    expect((await binding()).binding).toBeNull()
+    suspendedAt=null
+    expect((await call(owner,github+'/automatic','PUT',{confirm:true})).status).toBe(204)
+    installationResponse=404
+    expect((await lifecycle('deleted')).status).toBe(204)
+    expect((await binding()).binding).toBeNull()
+    const before=provider.mock.calls.length
+    expect(await activity()).toEqual([])
+    expect((await deliver('reopened')).status).toBe(204)
+    await dispatchGithubIssues(env,connect)
+    expect(provider).toHaveBeenCalledTimes(before)
+  }finally{vi.unstubAllGlobals()}
+},15000)

@@ -71,3 +71,17 @@ The Initiatives directory was deployed as Worker version `a0c8244f-c44a-434e-b76
 3. **Provider integrations.** GitHub App authorization and manual issue sync exist. Durable, deduplicated webhook processing and unattended sync are unfinished. Hosted AI planning needs provider activation with distributed quotas. MCP uses short-lived manual read grants with live authorization checks. Managed client authorization and refresh are unfinished. Hosted Razorpay checkout still requires production configuration and test payments, renewal and webhook reconciliation.
 4. **Product features.** Add multi-project initiative ownership and drag scheduling, broader automation rules and run history, richer analytic metrics, customer-facing intake, release publishing, and wider audit coverage. Extend documents to per-keystroke collaboration and notifications to email if needed.
 5. **Sync and operations.** Add durable offline writes with revision and idempotency checks, a resumable change feed, provider outbox delivery, and staging load and failover verification. Keep payment and permission changes online.
+
+## Application audit · 24 December 2026
+
+All 26 hosted HTTP checks passed. These covered the SPA shell on 21 entry points, API health, and signed-out rejection for tasks, profile, organizations and billing. Chrome also rendered the public demo, sign-in and signup at 390px and 1440px without horizontal overflow. Opening the Board while signed out redirected to sign-in at both widths. Signed-in navigation, persistence and provider behavior still need authenticated browser checks.
+
+The local application now shows a recovery screen if a lazy page fails to load or a page throws while rendering. Reload retries the current address with a fresh page load. The dashboard link also performs a fresh load. Recovery can discard unsaved form state that has no draft storage.
+
+The workflow priorities remain authenticated workspace switching and membership revocation, fully verified issue and cycle flows, private document collaboration and notifications, and provider activation. Hosted checkout requires Razorpay configuration and a sandbox purchase. Automatic inbound GitHub sync has local implementation and isolated database coverage. It remains disabled pending staging verification and approval of migrations 0029–0030. Automatic outbound sync remains open.
+
+## Hosted release · 25 December 2026
+
+[TaskFlow](https://taskflow.zaidansari2249.workers.dev/) now serves Worker version `78773832-f4dc-4349-b20d-239d982505b5`. The preceding version is `a953a3c5-31be-4cf7-964b-1d86a1ea1850`. This release ships the compact workspace sidebar, dedicated settings navigation, project-scoped Reviews entry, full issue layout, inline status and priority, and keyboard row actions with filtered-list restoration.
+
+All 304 automated tests, lint, TypeScript, the release build, local Worker smoke test and Wrangler dry run passed. Hosted checks verified that authentication, settings, Reviews and issue deep links serve the new SPA bundle, the health endpoint and push worker respond, and protected APIs return 401 without a session. Production binding metadata matched the preceding version. No migrations ran. GitHub automatic sync remains disabled and hosted Razorpay still needs its bindings. Signed-in writes, Realtime delivery and checkout were outside these smoke checks.

@@ -25,6 +25,21 @@ it('starts review pagination at one and returns to the previous pull list page',
   expect(api).toHaveBeenLastCalledWith('/org/projects/project/reviews?page=2')
 })
 
+it('filters loaded pull requests without posting to GitHub or refetching',async()=>{
+  api.mockReset().mockResolvedValue({
+    repository:'example/project',more:false,reviews:[],
+    pulls:[{number:7,title:'Improve search'},{number:27,title:'Polish billing'}],
+  })
+  render(<QueryClientProvider client={new QueryClient()}><GithubReviews path="/org/projects/project"/></QueryClientProvider>)
+  const filter=await screen.findByRole('searchbox',{name:'Filter pull requests on this page'})
+  fireEvent.change(filter,{target:{value:'#27'}})
+  expect(screen.getByRole('button',{name:/Polish billing/})).toBeTruthy()
+  expect(screen.queryByText(/Improve search/)).toBeNull()
+  fireEvent.change(filter,{target:{value:'missing'}})
+  expect(screen.getByText('No matching pull requests on this page.')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(1)
+})
+
 it('shares an issue with the project only after explicit confirmation',async()=>{
   const {GithubIssues}=await import('./github-issues')
   const issue={number:42,title:'Fix layout'}
@@ -38,4 +53,26 @@ it('shares an issue with the project only after explicit confirmation',async()=>
   fireEvent.click(screen.getByText('Confirm import'))
   await screen.findByText(/is linked in the project backlog/)
   expect(api).toHaveBeenLastCalledWith('/project/github/issues/import','POST',{...issue,repository:repo,shareWithProject:true})
+})
+
+it('loads sync activity on demand even if the personal GitHub connection is unavailable',async()=>{
+  const {GithubConnection}=await import('./github-connection')
+  const id=crypto.randomUUID()
+  let state='queued'
+  api.mockReset().mockImplementation(async(path:string)=>{
+    if(path.endsWith('/account'))throw Error('GitHub connection unavailable')
+    if(path.endsWith('/automatic/activity'))return [{id,issue:42,action:'closed',state,receivedAt:'2026-12-24T12:00:00.000Z'}]
+    return {available:true,binding:{id,repository:'example/project'}}
+  })
+  render(<QueryClientProvider client={new QueryClient()}>
+    <GithubConnection path="/project/github" slug="example" result={null} owner sources={[]}/>
+  </QueryClientProvider>)
+  const open=await screen.findByRole('button',{name:'Sync activity'})
+  expect(screen.getByRole('button',{name:'Retry GitHub connection'})).toBeTruthy()
+  expect(api).not.toHaveBeenCalledWith('/project/github/automatic/activity')
+  fireEvent.click(open)
+  await screen.findByText('Waiting for next sync')
+  state='applied'
+  fireEvent.click(screen.getByRole('button',{name:'Refresh activity'}))
+  expect(await screen.findByText('Ticket updated')).toBeTruthy()
 })

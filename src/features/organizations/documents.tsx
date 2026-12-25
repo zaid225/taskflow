@@ -3,7 +3,7 @@ import { DocumentPresence } from './document-presence'
 import { mergeDocument } from './document-merge'
 import { DescriptionPreview, FormattedEditor } from './issue-description'
 import { InboxContext } from './use-inbox'
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileText, Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -30,6 +30,7 @@ export function Documents({org,userId,initial,workspaceAvailable=true}:{
   const [base,setBase]=useState<DocumentInput>()
   const [draft,edit]=useState<DocumentInput>()
   const [coedit,share]=useState(false)
+  const publishWindow=useRef<{id:string;revision:number;started:number}|undefined>(undefined)
   const [cursorLine,setCursorLine]=useState<number>()
   const list=useQuery({queryKey:key,queryFn:()=>api<DocumentSummary[]>(path),refetchInterval:30000,gcTime:0})
   const doc=useQuery({queryKey:[...key,selected],queryFn:()=>api<DocumentInput>(path+'/'+selected),
@@ -95,11 +96,21 @@ export function Documents({org,userId,initial,workspaceAvailable=true}:{
       if (copy?.id === input.id && copy.revision === input.revision &&
           copy.title.trim() === input.title && copy.body === input.body) return stored?.receipt
     },
-    onSuccess:async (saved,_input,receipt)=>{
+    onSuccess:async (saved,input,receipt)=>{
       await cache.cancelQueries({queryKey:[...key,saved.id],exact:true})
       cache.setQueryData([...key,saved.id],saved)
       select(saved.id)
-      if(coedit){setBase(saved);edit(editable(saved))}
+      if(coedit){
+        setBase(saved)
+        edit(current=>{
+          if(current?.id!==input.id)return current
+          return {
+            ...editable(saved),
+            title:current.title.trim()===input.title?saved.title:current.title,
+            body:current.body===input.body?saved.body:current.body,
+          }
+        })
+      }
       else edit(undefined)
       void cache.invalidateQueries({queryKey:key})
       void cache.invalidateQueries({queryKey:['workspace-content',userId,org]})
@@ -124,6 +135,7 @@ export function Documents({org,userId,initial,workspaceAvailable=true}:{
   const remote=doc.isSuccess?doc.data:undefined
   const {mutate,reset,isPending,isError,error}=save
   useEffect(()=>{
+    if(!coedit||!dirty)publishWindow.current=undefined
     if(!workspaceAvailable||!coedit||!draft||!remote||isPending||local.isPending)return
     const revisionConflict=isError&&error instanceof WorkspaceApiError&&error.code==='STALE_VERSION'
     if(isError&&(!revisionConflict||remote.revision<=draft.revision))return
@@ -136,13 +148,18 @@ export function Documents({org,userId,initial,workspaceAvailable=true}:{
     if(!dirty||remote.revision!==draft.revision)return
     const parsed=documentInput.safeParse(draft)
     if(!parsed.success)return
-    const timer=setTimeout(()=>mutate(parsed.data),2500)
+    const now=Date.now()
+    const pending=publishWindow.current
+    const started=pending?.id===draft.id&&pending.revision===draft.revision?pending.started:now
+    publishWindow.current={id:draft.id,revision:draft.revision,started}
+    const timer=setTimeout(()=>mutate(parsed.data),Math.min(2500,Math.max(0,started+5000-now)))
     return ()=>clearTimeout(timer)
   },[coedit,base,draft,remote,dirty,isPending,isError,error,mutate,reset,local.isPending,workspaceAvailable])
   if(list.isPending && !draft) return <p role="status">Loading documents…</p>
   if(list.isError && !draft) return <Button onClick={()=>void list.refetch()}>Retry documents</Button>
   const rows=(list.data??[]).filter(d=>d.title.toLowerCase().includes(search.toLowerCase()))
   const valid=documentInput.safeParse(draft)
+  const editingLocked=local.isPending||(!coedit&&save.isPending)
   const stale=draft && selected && doc.data && doc.data.revision!==draft.revision
   const merged=base&&draft&&doc.isSuccess&&stale?mergeDocument(base,draft,doc.data):undefined
   return <section className="space-y-4">
@@ -180,18 +197,21 @@ export function Documents({org,userId,initial,workspaceAvailable=true}:{
           {selected&&<label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={coedit} disabled={save.isPending}
               onChange={e=>share(e.target.checked)}/>
-            Co-edit · publish after 2.5 seconds idle
+            Co-edit · publish periodically
           </label>}
-          {coedit&&<p className="text-xs text-muted-foreground">{live?'Live revision updates connected.':'Checking for new revisions every 4 seconds.'} Non-overlapping edits can combine automatically.</p>}
+          {coedit&&<p className="text-xs text-muted-foreground">{live?'Live revision updates connected.':'Checking for new revisions every 4 seconds.'} Edits publish after a short pause or about every five seconds while typing. Non-overlapping edits can combine automatically.</p>}
           {coedit&&selected&&doc.isSuccess&&import.meta.env.VITE_DOCUMENT_PRESENCE_ENABLED==='true'&&
             <DocumentPresence key={userId+':'+org+':'+selected} documentId={selected}
               revision={remote?.revision===draft.revision && !dirty?draft.revision:undefined}
               line={cursorLine} lineCount={draft.body.split('\n').length}/>}
           {coedit&&<p role="status">{save.isPending?'Publishing…':stale||save.isError||!remote?'Publishing paused. Review changes or retry.':dirty?'Unpublished edits':'Up to date · v'+draft.revision}</p>}
           <label>Title<Input required minLength={2} maxLength={120} placeholder="Project brief" value={draft.title}
-            disabled={save.isPending||local.isPending} onChange={e=>edit({...draft,title:e.target.value})}/></label>
+            disabled={editingLocked} onChange={e=>{
+              const title=e.target.value
+              edit(current=>current&&{...current,title})
+            }}/></label>
           <FormattedEditor label="Content" limit={8000} placeholder="Write your notes or type / for formatting…"
-            busy={save.isPending||local.isPending} onCursorLine={setCursorLine} value={draft.body} change={body=>edit({...draft,body})}/>
+            busy={editingLocked} onCursorLine={setCursorLine} value={draft.body} change={body=>edit(current=>current&&{...current,body})}/>
           <p className="text-xs text-muted-foreground">{draft.body.length} / 8000 characters · {draft.revision?'Editing v'+draft.revision:'New document'}</p>
           {stale && doc.isSuccess ? <section className="space-y-3 rounded-lg border bg-muted/40 p-3">
             <p role="alert">Another editor saved v{doc.data.revision}. Your changes are still above.</p>

@@ -14,7 +14,7 @@ import { StatusBadge } from '@/features/tasks/components/task-badges'
 import { matchingPriority, statusColors, type StatusColor, workflowSettings, type WorkflowSettings } from '../../../shared/schemas/workspace-tools'
 import { useOrganizationApi } from './use-workspaces'
 
-export function WorkspaceRules({org,userId,team,destinations}:{destinations?:OrgProject[];org:string;userId:string;team?:string}) {
+export function WorkspaceRules({org,userId,team,destinations,section}:{destinations?:OrgProject[];org:string;userId:string;team?:string;section?:string}) {
   const api=useOrganizationApi()
   const cache=useQueryClient()
   const key=['rules',userId,org,team]
@@ -32,8 +32,9 @@ export function WorkspaceRules({org,userId,team,destinations}:{destinations?:Org
     },
   })
   useEffect(()=>{
-    if(query.isSuccess && location.hash==='#labels') document.getElementById('labels')?.focus()
-  },[query.isSuccess])
+    if(query.isSuccess && section && ['#statuses','#templates','#labels','#automation'].includes(section))
+      document.getElementById(section.slice(1))?.focus()
+  },[query.isSuccess,section])
   if(query.isPending) return <p role="status">Loading workflow…</p>
   if(query.isError) return <Button onClick={()=>void query.refetch()}>Retry workflow</Button>
   const value=draft??query.data
@@ -45,7 +46,7 @@ export function WorkspaceRules({org,userId,team,destinations}:{destinations?:Org
   const parsed=workflowSettings.safeParse(value)
   return <fieldset disabled={save.isPending} className="mx-auto grid min-w-0 max-w-3xl gap-6 text-sm">
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold">Issue workflow</h2>
+      <h2 id="statuses" tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">Issue workflow</h2>
       <p className="text-muted-foreground">Customize the names and colors of issue stages. Completion and progress calculations stay the same.</p>
       <label className="flex items-start gap-2">
         <input type="checkbox" className="mt-1 accent-primary" checked={!!value.requireResolved}
@@ -96,7 +97,7 @@ export function WorkspaceRules({org,userId,team,destinations}:{destinations?:Org
     </section>}
     <section className="space-y-3 border-t pt-5">
       <div className="flex items-center justify-between">
-        <h2 className="font-semibold">Issue templates</h2>
+        <h2 id="templates" tabIndex={-1} className="scroll-mt-20 font-semibold">Issue templates</h2>
         <Button variant="outline" size="sm" disabled={templates.length>=8}
           onClick={()=>set({...value,templates:[...templates,{name:'',body:''}]})}>Add template</Button>
       </div>
@@ -140,7 +141,7 @@ export function WorkspaceRules({org,userId,team,destinations}:{destinations?:Org
       <Button variant="outline" disabled={labels.length>=32} onClick={()=>set({...value,labels:[...labels,{group:'',name:''}]})}>Add label</Button>
     </section>
     <section className="space-y-3 border-t pt-5">
-      <h2 className="font-semibold">Automation</h2>
+      <h2 id="automation" tabIndex={-1} className="scroll-mt-20 font-semibold">Automation</h2>
       <label className="flex items-center gap-2"><input type="checkbox" checked={!!rule}
         onChange={e=>updateRules(e.target.checked?[{contains:'',priority:'high'}]:[])}/>Set priority on new tickets, including GitHub imports</label>
       {rule && <>

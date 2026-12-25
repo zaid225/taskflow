@@ -39,6 +39,26 @@ it('requires a signed webhook and uses provider state instead of the event state
   expect(record).toHaveBeenCalledWith('test',expect.any(String),expect.objectContaining({status:'cancelled'}))
 })
 
+it('handles Razorpay deliveries at the public webhook route before opening a database connection',async()=>{
+  const env={WORKSPACE_EVENTS_ENABLED:'true',RAZORPAY_WEBHOOK_SECRET:'fixture',RAZORPAY_MODE:'test',
+    RAZORPAY_KEY_ID:'rzp_test_fixture',RAZORPAY_KEY_SECRET:'test',RAZORPAY_PLAN_ID:'plan_test'}
+  const body=JSON.stringify({event:'subscription.charged',payload:{subscription:{entity:{
+    id:'sub_test',plan_id:'plan_unrelated',
+  }}}})
+  const connect=vi.fn(()=>{throw new Error('Unexpected database access')})
+  const transport=vi.fn()
+  vi.stubGlobal('fetch',transport)
+  const app=createApp({connect})
+  const path='/api/v1/webhooks/razorpay'
+  const post=(signature?:string)=>app.request(path,{
+    method:'POST',body,headers:{'Content-Type':'application/json',...(signature?{'X-Razorpay-Signature':signature}:{})},
+  },env)
+  expect((await post()).status).toBe(401)
+  expect((await post(createHmac('sha256','fixture').update(body).digest('hex'))).status).toBe(204)
+  expect(connect).not.toHaveBeenCalled()
+  expect(transport).not.toHaveBeenCalled()
+})
+
 it('compares linked issues, rejects changed revisions and only writes in the confirmed direction',async()=>{
   const repository='demo/example'
   const link={ticket:randomUUID(),revision:3,status:'done'}

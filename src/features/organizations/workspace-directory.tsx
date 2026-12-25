@@ -2,12 +2,34 @@ import { useState } from 'react'
 import { TaskSelect } from '@/features/tasks/components/task-fields'
 import { labelOptions } from './issue-presets'
 import type { WorkflowSettings } from '../../../shared/schemas/workspace-tools'
-import { Box } from 'lucide-react'
+import { Box, GitPullRequest } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/features/tasks/components/task-badges'
 import type { WorkspaceIssue } from '../../../shared/schemas/project-work'
 import { useProjects } from './use-workspaces'
+
+export function ReviewDirectory({org,search}:{org:string;search:string}) {
+  const projects=useProjects(org)
+  if(projects.isPending)return <p role="status">Loading projects for reviews…</p>
+  if(projects.isError)return <div className="space-y-2">
+    <p role="alert">Could not load projects for reviews.</p>
+    <Button variant="outline" onClick={()=>void projects.refetch()}>Retry projects</Button>
+  </div>
+  if(!projects.data.length)return <p>No accessible projects in this workspace.</p>
+  const matches=projects.data.filter(project=>project.name.toLowerCase().includes(search.trim().toLowerCase()))
+  if(!matches.length)return <p role="status">No projects match your search.</p>
+  return <ul aria-label="Projects for GitHub reviews" className="divide-y rounded-lg border">
+    {matches.map(project=><li key={project.id}>
+      <Link to={'/organizations/'+org+'?'+new URLSearchParams({project:project.id,panel:'GitHub'})}
+        className="control-focus flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted">
+        <GitPullRequest className="size-4 shrink-0 text-primary" aria-hidden="true"/>
+        <span className="min-w-0 flex-1 wrap-anywhere font-medium">{project.name}</span>
+        <span className="text-xs text-muted-foreground">Open GitHub</span>
+      </Link>
+    </li>)}
+  </ul>
+}
 
 const swatches={gray:'bg-slate-500',indigo:'bg-indigo-500',green:'bg-emerald-500',amber:'bg-amber-500',rose:'bg-rose-500',sky:'bg-sky-500',violet:'bg-violet-500'}
 export function LabelDot({name,labels}:{name:string;labels?:WorkflowSettings['labels']}) {

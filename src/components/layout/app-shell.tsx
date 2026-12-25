@@ -10,11 +10,13 @@ import { AppSidebar } from './app-sidebar'
 function organizationTitle(search:string) {
   const params=new URLSearchParams(search)
   const tab=params.get('tab')??'My issues'
-  if(params.get('view')==='work' && ['My issues','All issues','All projects','Labels','Inbox','Triage','Roadmap','Search'].includes(tab)) return tab
+  if(params.get('view')==='work' && ['My issues','All issues','All projects','Labels','Inbox','Triage','Roadmap','Search','Views','Reviews'].includes(tab)) return tab
+  if(!params.has('view')&&(params.get('panel')==='GitHub'||params.has('github'))) return 'GitHub reviews'
   switch(params.get('view')){
     case 'people': return 'Members'
     case 'settings': return 'Workspace settings'
     case 'billing': return 'Plan & billing'
+    case 'notifications': return 'Notification preferences'
     case 'documents': return 'Documents'
     case 'rules': return 'Workflow rules'
     default: return params.has('issue')?'Issue details':params.has('project')?'Project':'Organizations'

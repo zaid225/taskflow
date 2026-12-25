@@ -7,7 +7,7 @@ import { ProjectRecords } from './project-records'
 import { IssueTemplate } from './issue-template'
 import { GithubReviews, GithubReviewSetup } from './github-reviews'
 import { LabelPicker } from './label-picker'
-import { similarItem } from './issue-tools'
+import { issueHref, similarItem } from './issue-tools'
 import { SettingsPanel, WorkspaceLogo } from './workspace-settings'
 import { Backlog, RepositoryPanel } from './project-planning'
 import type { PlanningData } from '../../../shared/schemas/project-work'
@@ -17,7 +17,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { WorkspaceRules } from './workspace-rules'
 import { defaults,decodeView,type SharedView } from './issue-views'
 import { issueNames as stageNames } from '../../../shared/schemas/issue-workflow'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IssueBrowser } from './issue-browser'
 import { IssueEditor } from './issue-editor'
@@ -32,9 +32,12 @@ import { statusLabels } from '@/features/tasks/data/task-order'
 import { taskStatuses, type TaskStatus } from '../../../shared/schemas/tasks'
 import { workKinds, type OrgProject, type ProjectContents, type WorkItem } from '../../../shared/schemas/project-work'
 import type { Directory } from '../../../shared/schemas/organizations'
-import { useProjects, type useOrganizationApi } from './use-workspaces'
+import { isTemporaryWorkspaceError, remembered, useProjects, type useOrganizationApi } from './use-workspaces'
 
 type Props = { directory: Directory; userId: string; api: ReturnType<typeof useOrganizationApi> }
+
+const projectViews = ['List','Board','Backlog','Updates','GitHub','MCP','Settings'] as const
+type ProjectViewName = typeof projectViews[number]
 
 
 type IssueMove = {
@@ -82,17 +85,19 @@ export function ProjectWorkspace(props: Props) {
   const org = directory.id
   const cache = useQueryClient()
   const list = useProjects(org)
-  const projects = list.isSuccess ? list.data : []
-  const selected = params.get('project') ?? projects.find(p => p.id === org)?.id ?? projects[0]?.id
+  const listRefreshFailed = list.isRefetchError && isTemporaryWorkspaceError(list.error)
+  const projects = list.isSuccess || listRefreshFailed ? list.data ?? [] : []
+  const preference = 'taskflow:workspace:v1:' + userId
+  const preferredProject = remembered(preference + ':' + org)
+  const selected = params.get('project') ?? projects.find(p => p.id === preferredProject)?.id ?? projects.find(p => p.id === org)?.id ?? projects[0]?.id
   const project = projects.find(p => p.id === selected)
   useEffect(() => {
     if (!project) return
-    const key = 'taskflow:workspace:v1:' + userId
     try {
-      sessionStorage.setItem(key, org)
-      sessionStorage.setItem(key + ':' + org, project.id)
+      sessionStorage.setItem(preference, org)
+      sessionStorage.setItem(preference + ':' + org, project.id)
     } catch { /* Direct links still work without browser storage. */ }
-  }, [org, userId, project])
+  }, [org, preference, project])
   const creating = directory.ownerId === userId && params.get('new') === 'project'
   const [name, setName] = useState('')
   const [key, setKey] = useState(() => crypto.randomUUID())
@@ -105,9 +110,12 @@ export function ProjectWorkspace(props: Props) {
       setParams({ project: saved.id })
     },
   })
-  if (list.isError) return <Button variant="outline" onClick={() => void list.refetch()}>Retry loading projects</Button>
+  if (list.isError && !listRefreshFailed) return <Button variant="outline" onClick={() => void list.refetch()}>Retry loading projects</Button>
   if (list.isPending) return <p role="status">Loading projects…</p>
   return <section className="space-y-5">
+    {listRefreshFailed && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+      Could not refresh the project list. <Button size="sm" variant="outline" disabled={list.isFetching} onClick={()=>void list.refetch()}>Retry project list</Button>
+    </div>}
     {!project && <div className="flex flex-wrap items-end gap-3">
       {projects.length > 0 && <label className="grid min-w-0 flex-1 gap-1 text-xs font-medium text-muted-foreground">Team or project
         <TaskSelect className="max-w-sm text-foreground" value="" onChange={e => setParams({ project: e.target.value })}>
@@ -170,17 +178,41 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
     onError:()=>toast.error('Could not issue or copy a project token. Check server settings and clipboard access.')})
   const mcpUrl = window.location.origin + '/api/v1/organizations' + path + '/mcp'
   const projectKey = [...scope, project.id]
-  const details = useQuery({ queryKey: projectKey, queryFn: () => api<ProjectContents>(path), retry: false, gcTime: 0, refetchInterval: pollInterval })
+  const details = useQuery({
+    queryKey: projectKey,
+    queryFn: async ({signal}) => {
+      try {
+        return await api<ProjectContents>(path)
+      } catch (error) {
+        if (!signal.aborted && !isTemporaryWorkspaceError(error)) cache.setQueryData(projectKey,null)
+        throw error
+      }
+    },
+    retry: false, gcTime: 0, refetchInterval: pollInterval,
+  })
   const [viewRevision,setViewRevision]=useState(sharedView?.revision)
   const [kind, setKind] = useState<WorkItem['kind']>('ticket')
   const [title, setTitle] = useState('')
   const [id, setId] = useState(() => crypto.randomUUID())
   const [params, setParams] = useSearchParams()
   const tab=params.get('teamView')
+  const location=useLocation()
+  const navigate=useNavigate()
   const [layout] = useState<SharedView|null>(()=>sharedView?.layout??decodeView(params.get('layout'))??(tab?{
     version:1,board:false,grouped:true,filters:{...defaults,kind:'ticket',status:tab==='Backlog'?'backlog':'',assignee:tab==='Triage'?'none':''}
   }:null))
-  const [view, setView] = useState(params.get('updates')==='initiatives'?'Updates':params.has('github')?'GitHub':tab==='Cycles'?'Backlog':(layout?.board||params.get('board')==='1')?'Board':'List')
+  const requestedView = projectViews.find(name=>name===params.get('panel'))
+  const view = requestedView ?? (params.get('updates')==='initiatives'?'Updates':params.has('github')?'GitHub':tab==='Cycles'?'Backlog':(layout?.board||params.get('board')==='1')?'Board':'List')
+  function setView(name:ProjectViewName) {
+    if(name===view) return
+    const next = new URLSearchParams(params)
+    next.set('project',project.id)
+    next.set('panel',name)
+    next.delete('board')
+    if(name!=='Updates') next.delete('updates')
+    if(name!=='GitHub') next.delete('github')
+    setParams(next)
+  }
   const [description,setDescription]=useState('')
   const [labels,setLabels]=useState<string[]>([])
   const [creatingIssue, setCreatingIssue] = useState(()=>params.get('new')==='issue')
@@ -218,8 +250,9 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
     void move.mutateAsync({id:item.id,revision:item.revision,status,lane})
       .catch(()=>{}).finally(()=>{moveLock.current=false})
   }
-  if (details.isError) return <Button variant="outline" onClick={() => void details.refetch()}>Project unavailable · Retry</Button>
-  if (details.isPending) return <p role="status">Loading project…</p>
+  const refreshFailed = details.isRefetchError && !!details.data && isTemporaryWorkspaceError(details.error)
+  if (details.isError && !refreshFailed) return <Button variant="outline" onClick={() => void details.refetch()}>Project unavailable · Retry</Button>
+  if (!details.data) return <p role="status">Loading project…</p>
   const items = details.data.items
   const visibleItems = move.isPending && move.variables ? moveIssue(items,move.variables,false) : items
   const roster = new Map<string,string>([['owner',owner?'You (owner)':'Project owner']])
@@ -231,15 +264,25 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
   const similar = !route && similarItem(items,kind,title)
   const active = items.find(i=>i.id===params.get('issue'))
   function open(item?:WorkItem,full=false) {
+    const returnTo=location.state?.returnTo
+    const prefix='/organizations/'+directory.id+'?'
+    if(!item&&active&&typeof returnTo==='string'&&returnTo.startsWith(prefix)&&
+      new URLSearchParams(returnTo.slice(prefix.length)).get('view')==='work'){
+      void navigate(returnTo,{replace:true,state:{focusIssue:active.id}})
+      return
+    }
     const next = new URLSearchParams(params)
     next.set('project',project.id)
     if(full)next.set('full','1')
     else next.delete('full')
     if (item) next.set('issue',item.id)
     else next.delete('issue')
-    setParams(next,{replace:true})
+    setParams(next,{replace:true,state:item&&item.id===active?.id?location.state:undefined})
   }
   return <fieldset disabled={save.isPending} className="min-w-0 space-y-4">
+    {refreshFailed && <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+      Could not refresh issues. Showing the last loaded version. <Button size="sm" variant="outline" disabled={details.isFetching} onClick={()=>void details.refetch()}>Retry issues</Button>
+    </div>}
     <div className="flex flex-wrap items-center gap-3 border-b pb-3">
       <WorkspaceLogo name={project.name} path={path}/>
       <span className="text-xs text-muted-foreground">{details.data.team?'Team':'Project'}</span>
@@ -378,7 +421,7 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
         <span className="text-xs">{stageNames[row.status]}</span>
       </Link>)}
     </section>}
-    {(!!items.length || !!sharedView) && (view === 'List' || view === 'Board') && <IssueBrowser lanes={details.data.rules?.lanes} triage={!!details.data.team && tab==='Triage'} shared={details.data.views}
+    {(view === 'Board' || (view === 'List' && (!!items.length || !!sharedView))) && <IssueBrowser lanes={details.data.rules?.lanes} triage={!!details.data.team && tab==='Triage'} shared={details.data.views}
       publish={owner && details.data.views ? input=>save.mutate(()=>api(path+'/views','POST',input)):undefined}
       editShared={owner && details.data.editViews && !sharedView ? id=>setParams({project:project.id,shared:id}):undefined}
       sharedEdit={owner && sharedView && viewRevision!==undefined ? {
@@ -404,8 +447,10 @@ function ProjectPanel({ project, projects, api, directory, userId, sharedView }:
       move={changeStatus}
     />}
     {active && <IssueEditor targets={owner && details.data.team?projects.filter(p=>!p.team):undefined} full={params.get('full')==='1'} expand={()=>open(active,params.get('full')!=='1')} images={!!details.data.images} items={items} advanced={details.data.advanced} following={details.data.following?.includes(active.id)}
-      rules={details.data.rules} key={active.id} item={active} path={path} scope={scope} roster={roster} close={()=>open()}/>}
-    {!active && params.has('issue') && <p role="alert">Item unavailable in this project. <Button variant="ghost" onClick={()=>open()}>Dismiss</Button></p>}
+      rules={details.data.rules} key={active.id} item={active} projectName={project.name}
+      issueHref={issueHref(directory.id,project.id,active.id,true)}
+      path={path} scope={scope} roster={roster} close={()=>open()}/>}
+    {!active && params.has('issue') && !refreshFailed && <p role="alert">Item unavailable in this project. <Button variant="ghost" onClick={()=>open()}>Dismiss</Button></p>}
     {save.isError && <p role="alert">{save.error.message}</p>}
     {move.isError && <p role="alert">{move.error.message}</p>}
   </fieldset>

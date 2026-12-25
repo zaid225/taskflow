@@ -2,6 +2,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { recordCheck } from './repositories/billing-repository'
 import { reconcile } from './services/billing-events'
 import { githubRoutes } from './routes/github'
+import { receiveGithubDelivery } from './services/github-deliveries'
 import { organizationRoutes } from './routes/organizations'
 import { createDiscussionRoutes } from './routes/discussion'
 import { Hono, type MiddlewareHandler } from 'hono'
@@ -78,6 +79,11 @@ export function createApp({
         const {db,close}=connect(c.env)
         try {await recordCheck(db,mode,digest,sub)} finally {await close()}
       })
+    return c.body(null,204)
+  })
+  app.post('/api/v1/webhooks/github',bodyLimit({maxSize:2*1024*1024}),async c=>{
+    await receiveGithubDelivery(c.env,connect,new Uint8Array(await c.req.arrayBuffer()),
+      c.req.header('x-hub-signature-256'),c.req.header('x-github-event'),c.req.header('x-github-delivery'))
     return c.body(null,204)
   })
   app.route('/api/v1',githubRoutes)

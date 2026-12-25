@@ -17,5 +17,20 @@
     "run_worker_first": ["/api", "/api/*"]
   },
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "558a45286c144bdbb896dcacdc63e22c" }],
+  "env": {
+    "staging": {
+      "name": "taskflow-staging",
+      "vars": {
+        "APP_ENV": "staging",
+        "RAZORPAY_MODE": "test",
+        "ORGANIZATIONS_ENABLED": "true",
+        "ISSUE_WORKFLOW_ENABLED": "true",
+        "WORKSPACE_TEAMS_ENABLED": "true",
+        "TEAM_SPACES_ENABLED": "true",
+        "ISSUE_INTAKE_ENABLED": "true"
+      },
+      "hyperdrive": []
+    }
+  },
   "dev": { "ip": "127.0.0.1", "port": 8787 }
 }

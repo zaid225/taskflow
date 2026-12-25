@@ -1,6 +1,31 @@
 import { sql } from 'drizzle-orm'
-import { boolean, jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
+import { bigint, boolean, jsonb, check, date, foreignKey, index, integer, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
 import { taskPriorities, taskStatuses } from '../../shared/schemas/tasks'
+
+export const githubIssueDeliveries = pgTable('github_issue_deliveries', {
+  deliveryId: uuid('delivery_id').primaryKey(),
+  digest: varchar('digest',{length:64}).notNull(),
+  installationId: bigint('installation_id',{mode:'number'}).notNull(),
+  repositoryId: bigint('repository_id',{mode:'number'}).notNull(),
+  issueNumber: integer('issue_number').notNull(),
+  action: text('action').notNull(),
+  receivedAt: timestamp('received_at',{withTimezone:true}).notNull().defaultNow(),
+  attempts: integer('attempts').notNull().default(0),
+  lease:uuid('lease'),
+  availableAt:timestamp('available_at',{withTimezone:true}).notNull().defaultNow(),
+  outcome:text('outcome'),
+  closedTicket:uuid('closed_ticket'),
+  closedRevision:integer('closed_revision'),
+  bindingId:uuid('binding_id'),
+}, table=>[
+  uniqueIndex('github_issue_deliveries_digest').on(table.digest),
+  index('github_issue_deliveries_received').on(table.receivedAt,table.deliveryId),
+  check('github_issue_deliveries_action',sql`${table.action} in ('closed', 'reopened')`),
+  check('github_issue_deliveries_ids',sql`${table.installationId} > 0 and ${table.repositoryId} > 0 and ${table.issueNumber} > 0`),
+  index('github_issue_deliveries_pending').on(table.availableAt,table.deliveryId).where(sql`${table.outcome} is null`),
+  index('github_issue_deliveries_closed').on(table.bindingId,table.closedTicket,table.closedRevision)
+    .where(sql`${table.closedTicket} is not null`),
+]).enableRLS()
 
 export const taskStatus = pgEnum('task_status', taskStatuses)
 export const taskPriority = pgEnum('task_priority', taskPriorities)
@@ -173,6 +198,19 @@ export const projectRepos = pgTable('project_repositories', {
   projectId: uuid('project_id').primaryKey().references(() => orgProjects.id, { onDelete: 'cascade' }),
   repository: varchar('repository', { length: 140 }).notNull(),
 }).enableRLS()
+
+export const githubProjectBindings = pgTable('github_project_bindings',{
+  projectId:uuid('project_id').primaryKey().references(()=>orgProjects.id,{onDelete:'cascade'}),
+  id:uuid('id').notNull().defaultRandom(),
+  ownerId:varchar('owner_id',{length:255}).notNull(),
+  installationId:bigint('installation_id',{mode:'number'}).notNull(),
+  repositoryId:bigint('repository_id',{mode:'number'}).notNull(),
+  repository:varchar('repository',{length:140}).notNull(),
+  enabledAt:timestamp('enabled_at',{withTimezone:true}).notNull().defaultNow(),
+},t=>[
+  uniqueIndex('github_project_bindings_repository').on(t.installationId,t.repositoryId),
+  check('github_project_bindings_ids',sql`${t.installationId}>0 and ${t.repositoryId}>0`),
+]).enableRLS()
 
 export const ticketPlans = pgTable('project_ticket_plans', {
   ticket: uuid('ticket').primaryKey().references(() => projectWork.id, { onDelete: 'cascade' }),

@@ -1,5 +1,19 @@
 import type { WorkItem } from '../../../shared/schemas/project-work'
 
+export function issueHref(org:string,project:string,issue:string,full=false) {
+  return '/organizations/'+org+'?'+new URLSearchParams({project,issue,...(full?{full:'1'}:{})})
+}
+
+export function focusAdjacentIssue(current:HTMLElement,key:string) {
+  if(key!=='j'&&key!=='k')return false
+  const root=current.closest('[data-issues]')
+  if(!root)return false
+  const titles=Array.from(root.querySelectorAll<HTMLElement>('[data-issue-title]'))
+    .filter(row=>!row.closest('details:not([open])'))
+  titles[titles.indexOf(current)+(key==='j'?1:-1)]?.focus()
+  return true
+}
+
 // Display shorthand only. Links and mutations always use the complete UUID.
 export const reference = (id:string,number?:number|null,key?:string|null) => key??'TF-'+(number??id.slice(0,8).toUpperCase())
 

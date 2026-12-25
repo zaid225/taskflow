@@ -86,7 +86,7 @@ export type IssueComment = CommentInput & {
   createdAt:string
   reactions?:{reaction:string;count:number;selected:boolean}[]
 }
-export type WorkspaceIssue = Pick<WorkItem,'triageAccepted'|'snoozedUntil'|'issueKey'|'issueNumber'|'createdByMe'|'id'|'title'|'status'|'priority'|'dueDate'|'startDate'|'kind'|'assignee'|'labels'> & {revision?:number;project:string; projectId:string; following?:boolean|null; lastComment?:string|null}
+export type WorkspaceIssue = Pick<WorkItem,'triageAccepted'|'snoozedUntil'|'issueKey'|'issueNumber'|'createdByMe'|'id'|'title'|'status'|'priority'|'dueDate'|'startDate'|'kind'|'assignee'|'labels'|'lane'> & {revision?:number;project:string; projectId:string; following?:boolean|null; lastComment?:string|null; team?:boolean; advanced?:boolean; laneName?:string|null}
 export type InboxEntry = Pick<IssueComment,'id'|'body'|'createdAt'> & {kind?:import('./notifications').AlertKind;following?:boolean;read:boolean;projectId:string;project:string;itemId:string;title:string}
 
 export const duplicateIssue=z.strictObject({target:z.uuid(),revision:z.int().positive()})

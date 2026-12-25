@@ -40,16 +40,18 @@ export function GithubIssues({path,repo,owner,sources}:{
     },
   })
   const rows=query.isSuccess?query.data.issues:[]
+  const linkedSources=sources.filter(source=>source.toLowerCase().startsWith(repo.toLowerCase()+'/issues/'))
   return <section className="space-y-2 rounded-lg border p-3">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="font-medium">Open issues · {repo}</h4>
       <Button size="sm" variant="outline" disabled={query.isFetching||save.isPending}
         onClick={()=>{select(undefined);void query.refetch()}}>Refresh issues</Button>
     </header>
-    {owner&&sources.length>0&&<details>
+    {owner&&linkedSources.length>0&&<details>
       <summary className="control-focus cursor-pointer">Sync linked issue status</summary>
+      <p className="pt-2 text-muted-foreground">Updating GitHub requires the App’s Issues read and write permission.</p>
       <fieldset disabled={sync.isPending} className="flex flex-wrap gap-2 py-2">
-        {sources.filter(s=>s.toLowerCase().startsWith(repo.toLowerCase()+'/issues/')).map(source=>{
+        {linkedSources.map(source=>{
           const number=Number(source.split('/').at(-1))
           return <Button key={source} variant="outline" size="sm" onClick={()=>sync.mutate({number,action:'preview'})}>Compare #{number}</Button>
         })}

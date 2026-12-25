@@ -6,8 +6,8 @@ import { type IssueStatus } from '../../../shared/schemas/issue-workflow'
 import { columns, hiddenSchema, type Hidden } from './issue-views'
 import { IssueSelection, type Selection } from './issue-selection'
 import type { BulkIssues } from '../../../shared/schemas/project-work'
-import { hierarchy, reference } from './issue-tools'
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { focusAdjacentIssue, hierarchy, reference } from './issue-tools'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { DragDropProvider, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/react'
 import { LabelDot } from './workspace-directory'
 import { usePreference } from './use-inbox'
@@ -58,12 +58,7 @@ function issueKeys(event:KeyboardEvent<HTMLButtonElement>,item:WorkItem,toggle:S
   if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.nativeEvent.isComposing)return
   const key=event.key.toLowerCase()
   if(key==='x' && item.kind==='ticket' && !event.repeat)toggle(item)
-  if(key!=='j'&&key!=='k')return
-  const root=event.currentTarget.closest('[data-issues]')
-  if(!root)return
-  const titles=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-issue-title]'))
-    .filter(row=>!row.closest('details:not([open])'))
-  titles[titles.indexOf(event.currentTarget)+(key==='j'?1:-1)]?.focus()
+  if(focusAdjacentIssue(event.currentTarget,key))event.preventDefault()
 }
 
 function IssueRow({lanes,triage,self,project,apply,favorites,favorite,tree,selection,depth=0,hidden,advanced,filterLabel,catalog,colors,names,item,board,open,move,busy,roster}:RowProps) {
@@ -141,12 +136,12 @@ function IssueRow({lanes,triage,self,project,apply,favorites,favorite,tree,selec
   </li>
 }
 
-function Lane({status,items,...props}:Props & LabelAction & {status:LaneOption}) {
+function Lane({status,items,hasVisibleWork,...props}:Props & LabelAction & {status:LaneOption;hasVisibleWork:boolean}) {
   const {ref,isDropTarget} = useDroppable({id:status.id})
   return <section ref={ref} className={'min-h-36 min-w-0 rounded-xl bg-muted p-3 '+(isDropTarget?'ring-2 ring-ring':'')}>
     <h3 className="mb-3 flex items-center gap-2 text-sm"><StatusBadge status={status.base} color={status.color} label={status.name}/>{items.length}</h3>
     <ul className="space-y-2">{items.map(item=><IssueRow key={item.id} item={item} {...props}/>)}</ul>
-    {!items.length && <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">Drop work here</p>}
+    {!items.length && <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">{hasVisibleWork?'Drop work here':'No work in this status'}</p>}
   </section>
 }
 
@@ -165,6 +160,7 @@ export function IssueBrowser(props:Props) {
   const [display,setDisplay]=useState(false)
   const [checked,setChecked]=useState(new Map<string,number>())
   const selection:Selection={checked,toggle(item){
+    if(props.busy)return
     const next=new Map(checked)
     if(next.has(item.id))next.delete(item.id)
     else if(next.size>=50){toast.error('Select up to 50 tickets.');return}
@@ -179,6 +175,7 @@ export function IssueBrowser(props:Props) {
   function filterLabel(label:string) { setFilter(current=>({...current,label})) }
   const [saved,setSaved] = useState(()=>readViews(storageKey))
   const [expanded,setExpanded] = useState(false)
+  const filtersButton=useRef<HTMLButtonElement>(null)
   const [name,setName] = useState('')
   const [sharedName,setSharedName]=useState(props.sharedEdit?.name??'')
   const [favorites,saveFavorites]=usePreference<string[]>(storageKey+':favorites',z.array(z.uuid()).max(200),[])
@@ -225,6 +222,16 @@ export function IssueBrowser(props:Props) {
     })
   }
   const tickets = rows.filter(row=>row.kind==='ticket'&&row.status!=='cancelled')
+  const activeFilters = [
+    {field:'kind',label:'Type',value:filter.kind},
+    {field:'status',label:'Status',value:filter.status && (taskStatuses.find(status=>status.id===filter.status)?.name ?? 'Unavailable status')},
+    {field:'priority',label:'Priority',value:filter.priority},
+    {field:'assignee',label:'Assignee',value:filter.assignee==='none'?'Unassigned':filter.assignee && (roster.get(filter.assignee)??'Unavailable member')},
+    {field:'sprint',label:'Sprint',value:filter.sprint==='none'?'Backlog only':filter.sprint && (tree.index.get(filter.sprint)?.title??'Unavailable sprint')},
+    {field:'epic',label:'Epic',value:filter.epic==='none'?'No epic':filter.epic && (tree.index.get(filter.epic)?.title??'Unavailable epic')},
+    {field:'sort',label:'Sort',value:filter.sort===defaults.sort?'':filter.sort},
+  ] as const
+  const visibleFilters = activeFilters.filter(option=>option.value)
   const [swimlane,setSwimlane]=useState(props.initial?.swimlane)
   const [grouped,setGrouped]=useState(props.initial?.grouped??true)
   async function copyView() {
@@ -261,11 +268,22 @@ export function IssueBrowser(props:Props) {
       {!props.triage && props.self && <Button size="sm" variant={filter.assignee===props.self?'secondary':'ghost'}
         aria-pressed={filter.assignee===props.self} onClick={()=>setFilter({...filter,assignee:filter.assignee===props.self?'':props.self??''})}>Assigned to me</Button>}
       <Button size="sm" variant="ghost" aria-expanded={display} onClick={()=>setDisplay(!display)}>Display</Button>
-      <Button size="sm" variant="outline" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><SlidersHorizontal/>Filters</Button>
+      <Button ref={filtersButton} size="sm" variant="outline" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><SlidersHorizontal/>Filters</Button>
       <Button type="button" size="sm" variant="ghost" onClick={copyView}><Link2/>Copy view link</Button>
       {(subset||Object.keys(defaults).some(k=>filter[k as keyof Filters]!==defaults[k as keyof Filters])) &&
         <Button size="sm" variant="ghost" onClick={()=>{choose('');setFilter(defaults)}}>Clear filters</Button>}
     </div>
+    {!!visibleFilters.length && <ul aria-label="Active issue filters" className="flex flex-wrap gap-2">
+      {visibleFilters.map(({field,label,value})=><li key={field} className="min-w-0">
+        <Button type="button" size="sm" variant="secondary" className="h-auto min-h-7 max-w-full whitespace-normal"
+          aria-label={'Clear '+label.toLowerCase()+' filter: '+value} onClick={()=>{
+            setFilter({...filter,[field]:defaults[field]})
+            filtersButton.current?.focus()
+          }}>
+          <span className="min-w-0 break-words text-left">{label} · {value}</span><X aria-hidden="true"/>
+        </Button>
+      </li>)}
+    </ul>}
     {display && <fieldset className="flex flex-wrap gap-4 rounded-lg border p-3 text-sm">
       <legend className="px-1 text-xs text-muted-foreground">Visible properties on this device</legend>
       {columns.map(col=><label key={col} className="flex items-center gap-2">
@@ -331,9 +349,9 @@ export function IssueBrowser(props:Props) {
       <Button size="icon-sm" variant="ghost" aria-label={'Remove view '+v.name} onClick={()=>persist(saved.filter(s=>s!==v))}><X/></Button>
     </div>)}</div>}
     {!rows.length && !!items.length && <p className="p-4 text-sm">{props.triage&&!candidates.length?'No issues in this queue.':'No matches. Try clearing the filters.'}</p>}
-    <IssueSelection rows={rows} checked={checked} select={setChecked} statuses={taskStatuses}
+    <IssueSelection busy={props.busy} rows={rows} checked={checked} select={setChecked} statuses={taskStatuses}
       roster={roster} apply={props.apply}/>
-    {board ? boardGroups(rows,items,roster,swimlane).map(group=>
+    {board ? boardGroups(rows,items,roster,rows.length?swimlane:undefined).map(group=>
       <section key={group.id} className="space-y-2">
         {group.name&&<h3 className="flex items-center gap-2 border-b py-2 text-sm font-medium wrap-anywhere">
           {group.name}<Badge variant="secondary">{group.rows.length}</Badge>
@@ -348,7 +366,7 @@ export function IssueBrowser(props:Props) {
           <div className="flex snap-x gap-3 overflow-x-auto p-1 pb-3">
             {taskStatuses.map(status=><div key={status.id} className="min-w-[min(17rem,90%)] flex-1 snap-start">
               <Lane tree={tree} selection={selection} hidden={hidden} {...props} {...actions} filterLabel={filterLabel}
-                status={status} items={group.rows.filter(i=>(i.lane??i.status)===status.id)}/>
+                status={status} hasVisibleWork={group.rows.length>0} items={group.rows.filter(i=>(i.lane??i.status)===status.id)}/>
             </div>)}
           </div>
           <DragOverlay dropAnimation={null}>

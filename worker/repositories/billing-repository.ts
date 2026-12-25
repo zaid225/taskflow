@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, or, sql } from 'drizzle-orm'
 import type { TaskTransaction } from '../db/authenticated-transaction'
 import { organizationBilling as billing, orgProjects, projectWork } from '../db/schema'
 
@@ -13,7 +13,7 @@ export function recordCheck(db:TaskDatabase,mode:string,digest:string,sub:Subscr
 export function billingRepository(tx:TaskTransaction, orgId:string, mode:string, advanced=false) {
   const scope = and(eq(billing.orgId,orgId),eq(billing.mode,mode))
   return {
-    read: async () => (await tx.select().from(billing).where(scope))[0],
+    read: async ():Promise<typeof billing.$inferSelect|undefined> => (await tx.select().from(billing).where(scope))[0],
     reserve: async (old?:string) => {
       const result = old
         ? await tx.update(billing).set({subscription:null,cancellation:null}).where(and(scope,eq(billing.subscription,old))).returning()
@@ -21,12 +21,13 @@ export function billingRepository(tx:TaskTransaction, orgId:string, mode:string,
       return result.length===1
     },
     attach: async (subscription:string) => {
-      const rows=await tx.update(billing).set({subscription}).where(and(scope,isNull(billing.subscription))).returning()
+      const rows=await tx.update(billing).set({subscription})
+        .where(and(scope,or(isNull(billing.subscription),eq(billing.subscription,subscription)))).returning()
       return rows.length===1
     },
     stopping: (subscription:string) => tx.update(billing).set({cancellation:new Date()})
       .where(and(scope,eq(billing.subscription,subscription))),
-    report: () => tx.select({
+    report: async () => tx.select({
       id:orgProjects.id,name:orgProjects.name,
       tickets:sql<number>`count(${projectWork.id})::int`,
       completed:sql<number>`count(*) filter(where ${projectWork.status}='done')::int`,

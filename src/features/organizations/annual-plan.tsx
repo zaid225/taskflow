@@ -2,10 +2,10 @@ import { downloadInvoices } from './invoice-export'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { Check, ExternalLink, RefreshCw } from 'lucide-react'
+import { Check, CreditCard, ExternalLink, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { annualCycles, annualPaise, type BillingInvoice, type BillingView } from '../../../shared/schemas/billing'
-import { useOrganizationApi } from './use-workspaces'
+import { isTemporaryWorkspaceError, useOrganizationApi } from './use-workspaces'
 
 const subscriptionStatus: Readonly<Record<string, string>> = {
   free: 'Free plan',
@@ -36,7 +36,9 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
   const data=query.isSuccess?query.data:undefined
   const [watching,setWatching]=useState(false)
   const {refetch}=query
-  const waiting=watching && (data?.status==='created' || data?.status==='authenticated')
+  const refreshFailed=query.isRefetchError && isTemporaryWorkspaceError(query.error)
+  const lastStatus=(refreshFailed?query.data:data)?.status
+  const waiting=watching && (lastStatus==='created' || lastStatus==='authenticated')
   useEffect(()=>{
     if(!waiting) return
     const interval=window.setInterval(()=>{
@@ -57,7 +59,14 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
       <Button size="sm" variant="outline" disabled={busy} onClick={()=>{mutate.reset();setConfirm(null);void query.refetch();void cache.invalidateQueries({queryKey:['invoices',userId,org]})}}><RefreshCw/>Check status</Button>
     </header>
     {data && (data.mode==='disabled'
-      ? <p role="status" className="rounded-lg bg-muted p-3">Checkout is unavailable. Your free workspace remains available.</p>
+      ? <section aria-labelledby="checkout-setup-title" className="flex flex-wrap items-start gap-3 rounded-lg border bg-muted/40 p-4">
+        <CreditCard className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
+        <div className="min-w-40 flex-1 space-y-1">
+          <h3 id="checkout-setup-title" className="font-medium">Checkout setup pending</h3>
+          <p className="text-muted-foreground">Payments will be available once Razorpay is configured for this deployment. You can continue using your workspace on the Free plan.</p>
+        </div>
+        <Button asChild size="sm" variant="outline"><Link to={'/organizations/'+org}>Back to projects</Link></Button>
+      </section>
       : <div className="space-y-2">
         {data.mode==='test' && <p className="rounded-lg bg-muted p-3 font-medium">Test mode · Use Razorpay test payment details only.</p>}
         <p role="status" className="font-medium">{subscriptionStatus[data.status] ?? 'Status unavailable'}{data.stopping && ' · Renewal stopped'}</p>
@@ -77,17 +86,16 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
       </div>
     </div>
     {query.isPending && <p role="status">Checking subscription…</p>}
-    {query.isError && <p role="alert">{query.error.message}</p>}
+    {query.isError && <p role="alert">{waiting && refreshFailed?'Could not verify payment yet. We’ll check again automatically.':query.error.message}</p>}
     {mutate.isError && <p role="alert">{mutate.error.message}</p>}
     {data && data.mode!=='disabled' && <>
       {data.checkout && <section aria-labelledby="payment-title" className="space-y-3 rounded-xl border p-4">
         <h3 id="payment-title" className="font-semibold">Complete payment</h3>
         <p className="text-muted-foreground">Pay {price} per year on Razorpay. Return here after checkout to verify your payment.</p>
         <Button asChild className="w-full sm:w-auto"><a onClick={()=>setWatching(true)} href={data.checkout} target="_blank" rel="noopener noreferrer">Continue on Razorpay <ExternalLink aria-hidden="true"/><span className="sr-only"> (opens in a new tab)</span></a></Button>
-        {waiting && <p role="status">Checking for payment for up to two minutes. Use Check status later if needed.</p>}
       </section>}
       {data.status==='created' && !data.checkout && <p>Checkout link unavailable. Check status before retrying.</p>}
-      {data.status==='authenticated' && <p role="status">{waiting?'Checking for payment for up to two minutes. Use Check status later if needed.':'Authorization received. Check status after the first payment.'}</p>}
+      {data.status==='authenticated' && !waiting && <p role="status">Authorization received. Check status after the first payment.</p>}
       {['paused','pending','halted'].includes(data.status) && <p>Check your Razorpay payment notifications or contact the billing administrator.</p>}
       {!confirm && data.status==='active' && !data.stopping && <Button disabled={busy} variant="outline" onClick={()=>{mutate.reset();setConfirm('cancel')}}>Stop renewal</Button>}
       {confirm && <section aria-labelledby="billing-review-title" className="space-y-3 rounded-xl border p-4">
@@ -115,14 +123,7 @@ export function AnnualPlan({org,userId}:{org:string;userId:string}) {
         </Link>)}
       </section>}
     </>}
-    <details className="rounded-lg border px-4 py-3">
-      <summary className="control-focus cursor-pointer rounded-sm font-medium">Upcoming plans</summary>
-      <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-        <div><dt className="font-medium">Basic</dt><dd className="text-muted-foreground">$60 per seat/year target</dd></div>
-        <div><dt className="font-medium">Business</dt><dd className="text-muted-foreground">$96 per seat/year target</dd></div>
-      </dl>
-      <p className="mt-3 text-muted-foreground">Pricing previews. Checkout opens after INR prices are set.</p>
-    </details>
+    {waiting && <p role="status">Checking for payment for up to two minutes. Use Check status later if needed.</p>}
   </section>
 }
 

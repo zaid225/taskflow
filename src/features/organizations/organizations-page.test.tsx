@@ -1,12 +1,42 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import OrganizationsPage from './organizations-page'
 
 vi.mock('@clerk/react', () => ({ useAuth: () => ({ userId: 'recipient', getToken: async () => 'fixture' }) }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('finds projects for reviews without loading issues or contacting GitHub', async () => {
+  const org = crypto.randomUUID()
+  const appProject = crypto.randomUUID()
+  const studio = { id: org, name: 'Studio', ownerId: 'owner', people: [], invitations: [] }
+  const requests: string[] = []
+  vi.stubGlobal('fetch', async (path: string) => {
+    requests.push(path)
+    if (path.endsWith('/logo')) return new Response(null, { status: 204 })
+    const data = path.endsWith('/projects') ? [
+      { id: appProject, name: 'Mobile App', status: 'todo' },
+      { id: org, name: 'General', status: 'todo' },
+    ] : path.endsWith(org) ? studio : [studio]
+    return Response.json({ data })
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=Reviews']}>
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage />} /></Routes>
+    </QueryClientProvider>
+  </MemoryRouter>)
+  const projects = within(await screen.findByRole('list', { name: 'Projects for GitHub reviews' }))
+  expect(projects.getByRole('link', { name: /Mobile App/ }).getAttribute('href'))
+    .toBe('/organizations/'+org+'?project='+appProject+'&panel=GitHub')
+  const search = screen.getByRole('searchbox', { name: 'Find a project for reviews' })
+  fireEvent.change(search, { target: { value: 'Mobile' } })
+  expect(projects.queryByRole('link', { name: /General/ })).toBeNull()
+  fireEvent.change(search, { target: { value: 'no match' } })
+  expect(screen.getByText('No projects match your search.')).toBeTruthy()
+  expect(requests.some(path => /\/overview|\/rules|\/github/.test(path))).toBe(false)
+})
 
 it('requires preview and explicit acceptance and keeps owner controls out of the member workspace', async () => {
   const steps: boolean[] = []
@@ -59,7 +89,9 @@ it('keeps people management separate from the project board and restores the pro
   const project = crypto.randomUUID()
   const workspace = { id: org, name: 'Studio', ownerId: 'recipient' }
   vi.stubGlobal('fetch', async (path: string) => {
-    if (path.endsWith('/projects')) return Response.json({ data: [{ id: project, name: 'Release', status: 'todo' }] })
+    if (path.endsWith('/projects')) return Response.json({ data: [
+      { id: org, name: 'General', status: 'todo' },{ id: project, name: 'Release', status: 'todo' },
+    ] })
     if (path.endsWith(project)) return Response.json({ data: { items: [], members: [] } })
     if (path.endsWith(org)) return Response.json({ data: { ...workspace, people: [], invitations: [] } })
     return Response.json({ data: [workspace] })
@@ -73,8 +105,48 @@ it('keeps people management separate from the project board and restores the pro
   fireEvent.click(screen.getByRole('link', { name: /People/ }))
   await screen.findByLabelText('Invite by verified email')
   expect(screen.queryByRole('button', { name: 'Board' })).toBeNull()
-  fireEvent.click(screen.getByRole('link', { name: 'Projects' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Back to workspace' }))
   expect((await screen.findByLabelText('Active project') as HTMLSelectElement).value).toBe(project)
+})
+
+it('follows same-project deep links and browser history when changing views',async()=>{
+  const org=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const initialUrl='/organizations/'+org+'?project='+org
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    const data=path.endsWith('/projects')?[{id:org,name:'General',status:'todo'}]:
+      path.endsWith('/projects/'+org)?{items:[],members:[]}:
+      path.endsWith(org)?workspace:[workspace]
+    return Response.json({data})
+  })
+  function WorkspaceHistory() {
+    const navigate=useNavigate()
+    return <>
+      <Link to={initialUrl+'&board=1'}>Board deep link</Link>
+      <button type="button" onClick={()=>void navigate(-1)}>History back</button>
+      <button type="button" onClick={()=>void navigate(1)}>History forward</button>
+      <OrganizationsPage/>
+    </>
+  }
+  render(<MemoryRouter initialEntries={[initialUrl]}><QueryClientProvider client={new QueryClient()}>
+    <Routes><Route path="organizations/:orgId?" element={<WorkspaceHistory/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  const list=await screen.findByRole('button',{name:'List'})
+  const board=screen.getByRole('button',{name:'Board'})
+  expect(list.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('link',{name:'Board deep link'}))
+  expect(board.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('heading',{name:/To Do/})).toBeTruthy()
+  expect(screen.getAllByText('No work in this status')).toHaveLength(3)
+  fireEvent.change(screen.getByLabelText('Swimlanes'),{target:{value:'Priority'}})
+  expect(screen.getAllByText('No work in this status')).toHaveLength(3)
+  fireEvent.click(list)
+  expect(list.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button',{name:'History back'}))
+  expect(board.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button',{name:'History forward'}))
+  expect(list.getAttribute('aria-pressed')).toBe('true')
 })
 
 it('assigns a backlog ticket and imports only public issues without forwarding Clerk credentials', async () => {
@@ -184,6 +256,12 @@ it('opens a shared issue link, saves a revision and restores a device-local boar
   expect(screen.getByDisplayValue('Assignee')).toBeTruthy()
   expect(screen.getByText('Board').getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByDisplayValue('release')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('All priorities'),{target:{value:'low'}})
+  fireEvent.click(screen.getByRole('button',{name:'Filters'}))
+  expect(screen.getByText('No matches. Try clearing the filters.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Clear priority filter: low'}))
+  expect(screen.getByText('Launch API')).toBeTruthy()
+  expect(screen.getByDisplayValue('release')).toBeTruthy()
 })
 
 it('moves a board ticket before the save returns and releases the board before refresh finishes',async()=>{
@@ -215,13 +293,21 @@ it('moves a board ticket before the save returns and releases the board before r
     return within(screen.getByRole('heading',{name}).closest('section')!)
   }
   const field='Status for '+item.title
-  fireEvent.change(await screen.findByLabelText(field),{target:{value:'in_progress'}})
+  const status=await screen.findByLabelText(field)
+  fireEvent.click(screen.getByRole('checkbox',{name:'Select '+item.title}))
+  fireEvent.change(screen.getByLabelText('New property value'),{target:{value:'done'}})
+  expect(screen.getByRole<HTMLButtonElement>('button',{name:'Apply to 1'}).disabled).toBe(false)
+  fireEvent.change(status,{target:{value:'in_progress'}})
   await waitFor(()=>expect(lane(/In Progress/).getByText(item.title)).toBeTruthy())
+  expect(screen.getByRole<HTMLButtonElement>('button',{name:'Apply to 1'}).disabled).toBe(true)
+  fireEvent.keyDown(lane(/In Progress/).getByRole('button',{name:item.title}),{key:'x'})
+  expect(screen.getByText('1 selected')).toBeTruthy()
   expect(updates).toEqual([{status:'in_progress',revision:1}])
   refreshing=true
   await act(async()=>responses[0](new Response(null,{status:204})))
   await waitFor(()=>expect(finishRefresh).toBeDefined())
   await waitFor(()=>expect(screen.getByLabelText<HTMLSelectElement>(field).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button',{name:'Clear selection'}))
   fireEvent.change(screen.getByLabelText(field),{target:{value:'done'}})
   await waitFor(()=>expect(lane(/Done/).getByText(item.title)).toBeTruthy())
   expect(updates).toEqual([{status:'in_progress',revision:1},{status:'done',revision:2}])
@@ -229,6 +315,42 @@ it('moves a board ticket before the save returns and releases the board before r
   expect((await screen.findByRole('alert')).textContent).toBe('The ticket changed. Please retry.')
   expect(lane(/In Progress/).getByText(item.title)).toBeTruthy()
   finishRefresh?.(Response.json({data:{items:[{...item,status:'in_progress',revision:2}],members:[]}}))
+})
+
+it('keeps the board and draft during temporary refresh failures and hides issues after access is lost',async()=>{
+  const org=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const item={id:crypto.randomUUID(),kind:'ticket',title:'Private ticket',status:'todo',priority:'medium',revision:1,labels:[]}
+  const cache=new QueryClient()
+  const scope=['project-work','recipient',org]
+  let listStatus=200
+  let projectStatus=200
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo')) return new Response(null,{status:204})
+    if(path.endsWith('/projects')) return Response.json({data:[{id:org,name:'General',status:'todo'}]},{status:listStatus})
+    if(path.endsWith('/projects/'+org)) return Response.json({data:{items:[item],members:[]}},{status:projectStatus})
+    return Response.json({data:path.endsWith(org)?workspace:[workspace]})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?project='+org+'&board=1']}><QueryClientProvider client={cache}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'New issue'}))
+  fireEvent.change(screen.getByPlaceholderText('New ticket title'),{target:{value:'Unsaved draft'}})
+  projectStatus=503
+  listStatus=503
+  await act(async()=>{await cache.invalidateQueries({queryKey:scope})})
+  expect(await screen.findByText('Could not refresh issues. Showing the last loaded version.')).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Retry project list'})).toBeTruthy()
+  expect(screen.getByText('Private ticket')).toBeTruthy()
+  expect(screen.getByDisplayValue('Unsaved draft')).toBeTruthy()
+  projectStatus=403
+  fireEvent.click(screen.getByRole('button',{name:'Retry issues'}))
+  await screen.findByRole('button',{name:'Project unavailable · Retry'})
+  expect(screen.queryByText('Private ticket')).toBeNull()
+  projectStatus=503
+  await act(async()=>{await cache.refetchQueries({queryKey:[...scope,org],exact:true})})
+  expect(screen.getByRole('button',{name:'Project unavailable · Retry'})).toBeTruthy()
+  expect(screen.queryByText('Private ticket')).toBeNull()
 })
 
 it('keeps creation compact, preserves a hidden draft and submits it once',async()=>{
@@ -334,6 +456,23 @@ it('switches between personal assignments, triage, roadmap and synced inbox',asy
   expect(screen.getByText('No new discussions yet.')).toBeTruthy()
 })
 
+it('explains disabled checkout and offers a way back to the workspace',async()=>{
+  const org=crypto.randomUUID()
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo')) return new Response(null,{status:204})
+    const data=path.endsWith('/billing')?{mode:'disabled',status:'disabled'}:path.endsWith(org)?workspace:[workspace]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=billing']}><QueryClientProvider client={new QueryClient()}>
+    <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+  </QueryClientProvider></MemoryRouter>)
+  expect(await screen.findByRole('heading',{name:'Checkout setup pending'})).toBeTruthy()
+  expect(screen.getByText('₹12')).toBeTruthy()
+  expect(screen.getByRole('link',{name:'Back to projects'}).getAttribute('href')).toBe('/organizations/'+org)
+  expect(screen.queryByRole('button',{name:'Review subscription'})).toBeNull()
+})
+
 it('only starts annual checkout after consent and waits for server verification',async()=>{
   const org=crypto.randomUUID()
   const writes:string[]=[]
@@ -352,11 +491,13 @@ it('only starts annual checkout after consent and waits for server verification'
   render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=settings']}><QueryClientProvider client={new QueryClient()}>
     <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
   </QueryClientProvider></MemoryRouter>)
-  fireEvent.click(await screen.findByText('Upcoming plans'))
-  expect(screen.getByText('$60 per seat/year target')).toBeTruthy()
-  expect(screen.getByText('$96 per seat/year target')).toBeTruthy()
-  expect(screen.queryByRole('button',{name:/Basic|Business/})).toBeNull()
-  fireEvent.click(await screen.findByText('Review subscription'))
+  fireEvent.click(await screen.findByRole('link',{name:'Manage plan and billing'}))
+  const review=await screen.findByText('Review subscription')
+  const billing=within(screen.getByRole('heading',{name:'Plan & billing'}).closest('section')!)
+  expect(billing.getByText('₹0')).toBeTruthy()
+  expect(billing.getByText('₹12')).toBeTruthy()
+  expect(billing.queryByText(/\$\d/)).toBeNull()
+  fireEvent.click(review)
   expect(screen.getByRole('heading',{name:'Review annual subscription'})).toBeTruthy()
   expect(screen.getByText(/Authorize ₹12 annually/)).toBeTruthy()
   expect(writes).toEqual([])
@@ -372,6 +513,43 @@ it('only starts annual checkout after consent and waits for server verification'
   fireEvent.click(checkout)
   expect(screen.getByText(/Checking for payment/)).toBeTruthy()
   expect(writes).toHaveLength(1)
+})
+
+it('continues payment polling after a temporary error and unlocks access after verification',async()=>{
+  const org=crypto.randomUUID()
+  const cache=new QueryClient()
+  const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+  let billingReads=0
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo')) return new Response(null,{status:204})
+    if(path.endsWith('/billing/invoices')) return Response.json({data:[]})
+    if(path.endsWith('/billing')){
+      billingReads++
+      if(billingReads===1) return Response.json({data:{mode:'test',status:'created',checkout:'https://rzp.io/i/test'}})
+      if(billingReads===2) return new Response(null,{status:502})
+      return Response.json({data:{mode:'test',status:'active',report:[]}})
+    }
+    const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+    return Response.json({data:path.endsWith(org)?workspace:[workspace]})
+  })
+  try {
+    render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=billing']}><QueryClientProvider client={cache}>
+      <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
+    </QueryClientProvider></MemoryRouter>)
+    const checkout=await screen.findByText('Continue on Razorpay')
+    checkout.addEventListener('click',event=>event.preventDefault())
+    vi.useFakeTimers()
+    fireEvent.click(checkout)
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_050)})
+    expect(screen.getByRole('alert').textContent).toMatch(/check again automatically/)
+    expect(screen.queryByText('Project health')).toBeNull()
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10_000)})
+    expect(screen.getByRole('heading',{name:'Project health'})).toBeTruthy()
+    expect(billingReads).toBe(3)
+  } finally {
+    vi.useRealTimers()
+    visibility.mockRestore()
+  }
 })
 
 it('groups workspace issues and restores personal display options after reopening',async()=>{
@@ -525,9 +703,11 @@ it('saves a named lane, grouped label and an opt-in rule as one owner change',as
     const data=path.endsWith('/rules')?rules:path.endsWith(org)?{id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}:[{id:org,name:'Studio',ownerId:'recipient'}]
     return Response.json({data})
   })
-  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=rules']}><QueryClientProvider client={new QueryClient()}>
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=rules#labels']}><QueryClientProvider client={new QueryClient()}>
     <Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes>
   </QueryClientProvider></MemoryRouter>)
+  const labelsHeading=await screen.findByRole('heading',{name:'Label groups'})
+  expect(document.activeElement).toBe(labelsHeading)
   fireEvent.click(await screen.findByRole('button',{name:'Engineering'}))
   fireEvent.change(screen.getByLabelText('To Do color'),{target:{value:'amber'}})
   fireEvent.change(screen.getByDisplayValue('Ready'),{target:{value:'Planned'}})
@@ -582,6 +762,92 @@ it('separates subscriptions, comment activity, active issues and backlog across 
   fireEvent.click(screen.getByRole('button',{name:'Backlog'}))
   expect(screen.getByText('Plan upgrade')).toBeTruthy()
   expect(screen.queryByText('Review release')).toBeNull()
+})
+
+it('opens a full issue from the keyboard menu and restores the filtered workspace list',async()=>{
+  const org=crypto.randomUUID()
+  const project=crypto.randomUUID()
+  const studio={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  const rows=['Launch API','Launch UI','Other work'].map(title=>({
+    id:crypto.randomUUID(),title,project:'Release',projectId:project,kind:'ticket',status:'todo',
+    priority:'medium',description:'',assignee:null,labels:[],startDate:null,dueDate:null,revision:1,
+  }))
+  vi.stubGlobal('fetch',async(path:string)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    const data=path.endsWith('/overview')?rows:path.endsWith('/comments')?[]:
+      path.endsWith('/projects')?[{id:project,name:'Release',status:'todo'}]:
+      path.endsWith('/projects/'+project)?{items:rows,members:[]}:path.endsWith(org)?studio:
+      path.endsWith('/rules')?{names:{},labels:[]}:[studio]
+    return Response.json({data})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=All+issues']}>
+    <QueryClientProvider client={new QueryClient()}><Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes></QueryClientProvider>
+  </MemoryRouter>)
+  const search=await screen.findByRole('searchbox',{name:'Find work across projects'})
+  fireEvent.change(search,{target:{value:'Launch'}})
+  const first=await screen.findByRole('link',{name:/Launch API/})
+  const second=screen.getByRole('link',{name:/Launch UI/})
+  expect(screen.queryByRole('link',{name:/Other work/})).toBeNull()
+  first.focus()
+  fireEvent.keyDown(first,{key:'j'})
+  expect(document.activeElement).toBe(second)
+  fireEvent.keyDown(second,{key:'F10',shiftKey:true})
+  fireEvent.click(await screen.findByRole('menuitem',{name:'Open full page'}))
+  const issue=within(await screen.findByRole('dialog',{name:'Launch UI'}))
+  expect(issue.getByRole('button',{name:'Compact editor'})).toBeTruthy()
+  fireEvent.click(issue.getByRole('button',{name:'Compact editor'}))
+  fireEvent.click(issue.getByRole('button',{name:'Cancel'}))
+  const restored=await screen.findByRole('link',{name:/Launch UI/})
+  expect(screen.getByRole<HTMLInputElement>('searchbox',{name:'Find work across projects'}).value).toBe('Launch')
+  expect(screen.queryByRole('link',{name:/Other work/})).toBeNull()
+  await waitFor(()=>expect(document.activeElement).toBe(restored))
+})
+
+it('edits workspace issue priority and team status with the latest revision',async()=>{
+  const org=crypto.randomUUID()
+  const team=crypto.randomUUID()
+  const lane=crypto.randomUUID()
+  const row={id:crypto.randomUUID(),title:'Launch QA',project:'Engineering',projectId:team,kind:'ticket',
+    status:'todo',priority:'medium',assignee:null,labels:[],startDate:null,dueDate:null,revision:1,team:true,advanced:true}
+  const workflow={revision:1,names:{todo:'Queue',in_progress:'Doing',done:'Done'},labels:[],rule:null,
+    lanes:[{id:lane,name:'Testing',base:'in_review',color:'sky'}]}
+  const writes:unknown[]=[]
+  const paths:string[]=[]
+  const workspace={id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}
+  vi.stubGlobal('fetch',async(path:string,init:RequestInit)=>{
+    if(path.endsWith('/logo'))return new Response(null,{status:204})
+    paths.push(path)
+    if(init.method==='PATCH'){
+      expect(path).toBe('/api/v1/organizations/'+org+'/projects/'+team+'/items')
+      const body=JSON.parse(String(init.body))
+      writes.push(body)
+      if(body.change.priority==='low')return Response.json({error:{message:'Issue changed. Refresh and retry.'}},{status:409})
+      Object.assign(row,body.change,{revision:row.revision+1},body.change.lane?{laneName:'Testing'}:{})
+      return new Response(null,{status:204})
+    }
+    return Response.json({data:path.endsWith('/overview')?[row]:path.endsWith('/rules')?workflow:path.endsWith(org)?workspace:[workspace]})
+  })
+  render(<MemoryRouter initialEntries={['/organizations/'+org+'?view=work&tab=All+issues']}>
+    <QueryClientProvider client={new QueryClient()}><Routes><Route path="organizations/:orgId?" element={<OrganizationsPage/>}/></Routes></QueryClientProvider>
+  </MemoryRouter>)
+  const priority=await screen.findByRole<HTMLSelectElement>('combobox',{name:'Priority for Launch QA'})
+  expect(paths.some(path=>path.includes('/spaces/'))).toBe(false)
+  fireEvent.change(priority,{target:{value:'high'}})
+  await waitFor(()=>expect(priority.value).toBe('high'))
+  fireEvent.change(priority,{target:{value:'low'}})
+  await screen.findByText('Issue changed. Refresh and retry.')
+  await waitFor(()=>expect(priority.disabled).toBe(false))
+  expect(priority.value).toBe('high')
+  const status=screen.getByRole('button',{name:'Status for Launch QA'})
+  fireEvent.keyDown(status,{key:'ArrowDown'})
+  fireEvent.click(await screen.findByRole('menuitemradio',{name:'Testing'}))
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Status for Launch QA'}).textContent).toContain('Testing'))
+  expect(paths).toContain('/api/v1/organizations/'+org+'/spaces/'+team+'/rules')
+  expect(writes).toEqual([
+    {items:[{id:row.id,revision:1}],change:{priority:'high'}},
+    {items:[{id:row.id,revision:2}],change:{priority:'low'}},
+    {items:[{id:row.id,revision:2}],change:{status:'in_review',lane}},
+  ])
 })
 
 it('selects project tickets by keyboard, clears on filter change and submits only confirmed revisions',async()=>{
@@ -697,7 +963,7 @@ it('searches team keys, opens the full editor and applies a slash command withou
   vi.stubGlobal('fetch',async(path:string)=>{
     if(path.endsWith('/logo'))return new Response(null,{status:204})
     const data=path.endsWith('/projects')?[{id:org,name:'Engineering',status:'todo'}]:
-      path.endsWith('/comments')?[]:path.includes('/projects/')?{items:[item],team:true,members:[]}:
+      path.endsWith('/comments')?[]:path.includes('/projects/')?{items:[item],team:true,advanced:true,members:[]}:
       path.endsWith(org)?{id:org,name:'Studio',ownerId:'recipient',people:[],invitations:[]}:[]
     return Response.json({data})
   })
@@ -707,6 +973,17 @@ it('searches team keys, opens the full editor and applies a slash command withou
   fireEvent.change(await screen.findByLabelText('Search project work'),{target:{value:'eng-1'}})
   fireEvent.keyDown(screen.getByText('Review API'),{key:'Enter',ctrlKey:true})
   expect(await screen.findByText('Compact editor')).toBeTruthy()
+  const editor=within(screen.getByRole('dialog',{name:'Review API'}))
+  expect(editor.getByRole('heading',{name:'Properties'})).toBeTruthy()
+  expect(editor.getByRole<HTMLButtonElement>('button',{name:'Save changes'}).disabled).toBe(true)
+  const copy=vi.fn(async()=>{})
+  const browser=Object.create(navigator)
+  Object.defineProperty(browser,'clipboard',{value:{writeText:copy}})
+  vi.stubGlobal('navigator',browser)
+  fireEvent.click(editor.getByRole('button',{name:'Copy link'}))
+  await waitFor(()=>expect(copy).toHaveBeenCalledWith(
+    location.origin+'/organizations/'+org+'?project='+org+'&issue='+id+'&full=1',
+  ))
   const field=screen.getByLabelText('Description')
   fireEvent.change(field,{target:{value:'/bold'}})
   fireEvent.keyDown(field,{key:'Enter'})
@@ -877,7 +1154,7 @@ it('guides owners from an empty project to the composer and focuses the invitati
   fireEvent.click(screen.getByRole('link',{name:'Invite a teammate'}))
   const invite=await screen.findByLabelText('Invite by verified email')
   await waitFor(()=>expect(document.activeElement).toBe(invite))
-  fireEvent.click(screen.getByRole('link',{name:'Projects'}))
+  fireEvent.click(screen.getByRole('link',{name:'Back to workspace'}))
   fireEvent.click(await screen.findByRole('button',{name:'Dismiss guide'}))
   expect(screen.queryByRole('heading',{name:'Get started'})).toBeNull()
   fireEvent.click(screen.getByRole('link',{name:'Search'}))
