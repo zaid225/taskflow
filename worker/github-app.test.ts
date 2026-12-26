@@ -77,6 +77,23 @@ it('rejects forged callbacks without contacting GitHub',async()=>{
   expect((await app.request('/api/v1/integrations/github/callback?state=bad&code=bad',{},env)).status).toBe(400)
   expect(fetch).not.toHaveBeenCalled()
 })
+it('starts authorization with a Workers-compatible fetch and rejects redirects before forwarding credentials',async()=>{
+  const provider=vi.fn(async(_url:string,options:RequestInit)=>{
+    if(options.redirect!=='manual')throw new TypeError('Unsupported redirect mode')
+    return Response.json({id:42,slug:'example'})
+  })
+  vi.stubGlobal('fetch',provider)
+  const start=await app.request(path+'/start',{method:'POST'},env)
+  expect(start.status).toBe(200)
+  expect(provider).toHaveBeenCalledOnce()
+  expect(provider.mock.calls[0][0]).toBe('https://api.github.com/app')
+  expect((await start.json() as {data:{url:string}}).data.url).toMatch(/^https:\/\/github\.com\/login\/oauth\/authorize\?/)
+  provider.mockResolvedValueOnce(new Response(null,{status:302,headers:{Location:'https://example.org'}}))
+  const redirected=await app.request(path+'/start',{method:'POST'},env)
+  expect(redirected.status).toBe(502)
+  expect(await redirected.text()).toBe('GITHUB_REDIRECT')
+  expect(provider).toHaveBeenCalledTimes(2)
+})
 it('binds OAuth to the user and project and rechecks repository selection',async()=>{
   const token=randomUUID()
   const responses=[{id:42,slug:'example'},{access_token:token},{login:'octo'},

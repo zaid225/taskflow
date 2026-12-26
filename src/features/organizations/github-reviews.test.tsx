@@ -3,11 +3,35 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { GithubReviews } from './github-reviews'
+import { GithubConnection } from './github-connection'
 
 const api=vi.hoisted(()=>vi.fn())
 vi.mock('@clerk/react',()=>({useAuth:()=>({userId:'tester'})}))
 vi.mock('./use-workspaces',()=>({useOrganizationApi:()=>api}))
 afterEach(cleanup)
+
+it('refreshes empty installation and repository results in place',async()=>{
+  const empty={options:[],more:false}
+  api.mockReset().mockResolvedValueOnce({login:'tester'})
+    .mockResolvedValueOnce(empty)
+    .mockResolvedValueOnce({...empty,options:[{id:17,name:'Example installation'}]})
+    .mockResolvedValueOnce(empty)
+    .mockResolvedValueOnce({...empty,options:[{id:42,name:'example/project'}]})
+  render(<QueryClientProvider client={new QueryClient()}>
+    <GithubConnection path="/project/github" slug="task-flow-ticketing" result={null} owner={false} sources={[]}/>
+  </QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button',{name:'Refresh installations'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Example installation'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Refresh repositories'}))
+  await screen.findByRole('button',{name:'example/project'})
+  expect(api.mock.calls.map(([path])=>path)).toEqual([
+    '/project/github/account',
+    '/project/github/choices?page=1',
+    '/project/github/choices?page=1',
+    '/project/github/choices?page=1&installation=17',
+    '/project/github/choices?page=1&installation=17',
+  ])
+})
 
 it('starts review pagination at one and returns to the previous pull list page',async()=>{
   const page={repository:'example/project',more:true,reviews:[],pulls:[]}

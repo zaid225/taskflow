@@ -119,7 +119,14 @@ export function GithubConnection({path,slug,result,owner,sources}:{owner:boolean
         <p role="alert">{list.error.message}</p>
         <Button variant="outline" disabled={list.isFetching} onClick={()=>void list.refetch()}>Retry loading options</Button>
       </>}
-      {list.data?.options.length===0&&<p>No access yet. Install the app on your repository, then refresh this page.</p>}
+      {list.isSuccess&&list.data.options.length===0&&<div className="space-y-2">
+        <p role="status" className="text-muted-foreground">{installation
+          ? 'No repositories available on this page. In GitHub, check which repositories this installation can access.'
+          : 'No installations available on this page. Install the app on GitHub or check that you authorized the correct account.'}</p>
+        <Button type="button" variant="outline" disabled={list.isFetching} onClick={()=>void list.refetch()}>
+          {installation?'Refresh repositories':'Refresh installations'}
+        </Button>
+      </div>}
       {list.data?.options.map(row=><button key={row.id} className="control-focus block w-full rounded p-2 text-left wrap-anywhere hover:bg-muted"
         onClick={()=>installation?action.mutate(row.id):change(row.id)}>{row.name}</button>)}
       {installation&&<Button variant="ghost" onClick={()=>change()}>Back to installations</Button>}

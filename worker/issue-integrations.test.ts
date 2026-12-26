@@ -12,7 +12,10 @@ it('restricts GitHub requests to the configured project and returns only review 
   expect(fetch).not.toHaveBeenCalled()
   const result=await readReviews(env,'project',3)
   expect(result.reviews).toEqual([{id:1,user:{login:'reviewer'},state:'APPROVED',submitted_at:null}])
-  expect(fetch).toHaveBeenCalledWith('https://api.github.com/repos/example/sample/pulls/3/reviews?per_page=100',expect.objectContaining({redirect:'error'}))
+  expect(fetch).toHaveBeenCalledWith('https://api.github.com/repos/example/sample/pulls/3/reviews?per_page=100',expect.objectContaining({redirect:'manual'}))
+  fetch.mockResolvedValueOnce(Response.redirect('https://example.invalid/',302))
+  await expect(readReviews(env,'project',3)).rejects.toMatchObject({code:'GITHUB_REDIRECT'})
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
 it('rejects HTML, invalid PNG headers and large attachments',()=>{

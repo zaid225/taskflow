@@ -49,6 +49,8 @@ The AES-GCM encrypted HttpOnly cookie is scoped to one Clerk user, workspace and
 
 If GitHub reports missing repository access, confirm both that the App installation includes the repository and that the GitHub account connected in TaskFlow can open it. Use **Reconnect GitHub** if authorization expired or was revoked. For a manual status update from TaskFlow to GitHub, set **Repository permissions → Issues → Read and write**, approve the updated permissions on the installation, then reconnect. Reading and pulling issue status still work with Issues read permission. [GitHub REST troubleshooting](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api)
 
+The initial **Connect GitHub** request verifies the App before sending the browser to GitHub. Worker requests handle redirects manually and keep authorization headers and OAuth credentials on their original endpoints. If a repository moves and GitHub redirects its API request, select the repository again from the installation picker.
+
 Webhooks verify raw bytes with HMAC-SHA256. The default handler acknowledges valid deliveries without writing. Migration 0029 adds an opt-in receipt table for signed issue close and reopen deliveries, with access limited to the Worker's insert function. With `GITHUB_WEBHOOK_INTAKE_ENABLED=true` on an isolated database that has the migration, the Worker acknowledges those events after PostgreSQL stores the receipt. Delivery IDs and exact-body digests make redelivery idempotent. Only IDs, action, digest and arrival time are retained. Failure returns 503 so an operator can identify and redeliver the failed request from GitHub. Reviews still refresh on demand and by polling.
 
 ## Automatic inbound status sync

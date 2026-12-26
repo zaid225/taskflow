@@ -32,7 +32,8 @@ export function seal(config:Config,value:unknown) {
   const iv=randomBytes(12)
   const cipher=createCipheriv('aes-256-gcm',Buffer.from(config.GITHUB_TOKEN_ENCRYPTION_KEY,'hex'),iv)
   cipher.setAAD(Buffer.from(config.GITHUB_CLIENT_ID))
-  return Buffer.concat([iv,cipher.update(JSON.stringify(value)),cipher.final(),cipher.getAuthTag()]).toString('base64url')
+  const plaintext=Buffer.from(JSON.stringify(value),'utf8')
+  return Buffer.concat([iv,cipher.update(plaintext),cipher.final(),cipher.getAuthTag()]).toString('base64url')
 }
 export function open<T extends z.infer<typeof scope>>(config:Config,cookie:string|undefined,schema:z.ZodType<T>) {
   if(!cookie)return
@@ -50,6 +51,10 @@ type GithubOperation = 'user' | 'app' | 'installation' | 'write'
 
 function githubRequestError(response:Response,operation:GithubOperation) {
   const {status,headers}=response
+  if(status>=300&&status<400)
+    return operation==='app'
+      ? new RequestError(502,'GITHUB_REDIRECT','GitHub redirected the App check. Try connecting again.')
+      : new RequestError(409,'GITHUB_REDIRECT','GitHub redirected this request. If the repository moved, select it again.')
   if(status===429||(status===403&&(headers.get('x-ratelimit-remaining')==='0'||headers.has('retry-after'))))
     return new RequestError(429,'GITHUB_RATE_LIMIT','GitHub is limiting requests. Wait a moment and try again.')
   if(operation==='app'&&(status===401||status===403||status===404))
@@ -71,8 +76,12 @@ function githubRequestError(response:Response,operation:GithubOperation) {
 
 async function request(url:string,options:RequestInit,timeoutMs=8000,operation:GithubOperation='user') {
   try {
-    const result=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(timeoutMs)})
-    if(!result.ok)throw githubRequestError(result,operation)
+    // Workers supports manual redirects. Keep authenticated requests on the original endpoint.
+    const result=await fetch(url,{...options,redirect:'manual',signal:AbortSignal.timeout(timeoutMs)})
+    if(!result.ok){
+      await result.body?.cancel()
+      throw githubRequestError(result,operation)
+    }
     return {data:await result.json(),more:!!result.headers.get('link')?.includes('rel="next"')}
   } catch (error) {
     if(error instanceof RequestError)throw error
@@ -102,7 +111,7 @@ export async function installationIsInactive(config:Config,installationId:number
   try {
     const response=await fetch('https://api.github.com/app/installations/'+installationId,{
       headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','User-Agent':'TaskFlow'},
-      redirect:'error',signal:AbortSignal.timeout(3500),
+      redirect:'manual',signal:AbortSignal.timeout(3500),
     })
     if(response.status===404){
       const app=z.object({id:z.int().positive(),slug:z.string()}).parse((await get(token,'/app',3500)).data)
@@ -129,7 +138,7 @@ export async function removedRepositoryBindings(config:Config,installationId:num
     const removed=await Promise.all(bindings.map(async({id,repository})=>{
       const response=await fetch('https://api.github.com/repos/'+repository+'/installation',{
         headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','User-Agent':'TaskFlow'},
-        redirect:'error',signal:AbortSignal.timeout(3000),
+        redirect:'manual',signal:AbortSignal.timeout(3000),
       })
       if(response.status===404)return id
       if(!response.ok)throw new Error()
